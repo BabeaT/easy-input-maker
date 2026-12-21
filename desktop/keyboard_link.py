@@ -290,7 +290,7 @@ def run(ids,stop,events,path=None):
     dev=hid.device()
     try:
         dev.open_path(path)
-        events.put(("state","正在监听键盘 · 仅接收已绑定的动作"))
+        events.put(("key_status","USB 实体键监听已开启 · 现在可以按键"))
         while not stop.is_set():
             index=decode(bytes(dev.read(64,100)),ids)
             if index is not None and not stop.is_set():

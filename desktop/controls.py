@@ -305,6 +305,8 @@ class Tools:
                 note += "，客户端动作保存失败"
             self.key_status.set(note)
         self.choose_key(self.selected_key)
+        if kind=="saved" and persisted:
+            self.listen()
 
     def options(self):
         return dict(ns=audio.LEVELS.index(self.ns.get()),agc=self.agc.get(),
@@ -364,11 +366,12 @@ class Tools:
             self.key_status.set("请选择 USB 键盘")
             return
         self.hid_stop.clear()
+        self.key_status.set("正在启动 USB 实体键监听")
         def watch():
             try: board.run(self.ids,self.hid_stop,self.events,path)
             except Exception:
-                self.events.put(("state","键盘断开或被占用，请重新监听"))
-            else: self.events.put(("state","已停止监听"))
+                self.events.put(("key_status","键盘断开或被占用，请重新监听"))
+            else: self.events.put(("key_status","已停止实体键监听"))
         self.reader=threading.Thread(target=watch,daemon=True)
         self.reader.start()
 

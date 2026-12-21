@@ -261,6 +261,8 @@ class Client(Tools):
                     self.simulate(value,self.tabs,self.live_actions[value])
             elif kind=="key_task":
                 self.handle_key_task(*value)
+            elif kind=="key_status":
+                self.key_status.set(value)
             elif kind=="hotkey_error":
                 self.hotkey.set(False)
                 self.state.set("快捷键被占用，未启用")
