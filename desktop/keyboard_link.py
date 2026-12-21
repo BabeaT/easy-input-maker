@@ -28,22 +28,22 @@ def fingerprint(data):
     return len(data), binascii.crc_hqx(data,65535)
 
 
-def read_status(dev):
+def read_response(dev,flags,kind,max_len):
     request = secrets.randbits(32) or 1
-    if dev.send_feature_report(struct.pack("<B3sBIB7x",19,b"S3R",1,request,1)) != 17:
-        raise OSError("无法发出 USB 状态读取请求")
+    if dev.send_feature_report(struct.pack("<B3sBIB7x",19,b"S3R",1,request,flags)) != 17:
+        raise OSError("无法发出 USB 读取请求")
     chunks = {}
     metadata = None
     deadline = time.monotonic()+3
     while time.monotonic()<deadline:
         report = bytes(dev.read(64,100))
-        if len(report)!=64 or report[:2]!=b"\x11\x04" or report[5]!=1:
+        if len(report)!=64 or report[:2]!=bytes((17,kind)) or report[5]!=1:
             continue
         seen, size, crc = struct.unpack_from("<IHH",report,6)
         if seen!=request:
             continue
         index, count, length = report[2:5]
-        if not 0<size<=512 or count!=(size+49)//50 or index>=count:
+        if not 0<size<=max_len or count!=(size+49)//50 or index>=count:
             raise ValueError("键盘状态长度无效")
         expected = min(50,size-index*50)
         if length != expected+9 or (metadata and metadata!=(size,crc)) or index in chunks:
@@ -54,13 +54,47 @@ def read_status(dev):
             data = b"".join(chunks[i] for i in range(count))
             if fingerprint(data)!=metadata:
                 raise ValueError("键盘状态校验失败")
-            status = json.loads(data)
-            if status.get("schema")!="ai_keyboard.config_status.v1" or status.get("saved") is not True:
-                raise ValueError("键盘未确认当前保存状态")
-            if type(status.get("bytes")) is not int or type(status.get("crc16")) is not int:
-                raise ValueError("键盘未返回有效配置指纹")
-            return status
-    raise TimeoutError("USB 状态读取超时")
+            return data
+    raise TimeoutError("USB 读取超时，请检查固件版本与连接")
+
+
+def read_status(dev):
+    status = json.loads(read_response(dev,1,4,512))
+    if status.get("schema")!="ai_keyboard.config_status.v1" or status.get("saved") is not True:
+        raise ValueError("键盘未确认当前保存状态")
+    if type(status.get("bytes")) is not int or type(status.get("crc16")) is not int:
+        raise ValueError("键盘未返回有效配置指纹")
+    return status
+
+
+def read_config(dev):
+    reply = read_response(dev,2,6,2049)
+    if reply[:1] not in (b"S",b"F"):
+        raise ValueError("固件无法确认原配置，已停止同步")
+    data = reply[1:]
+    doc,_ = configuration(data)
+    return data,reply[:1]==b"F"
+
+
+def read_baseline(dev):
+    data,factory = read_config(dev)
+    status = read_status(dev)
+    if factory:
+        doc,_ = configuration(data)
+        if status["bytes"]!=0 or doc.get("target_platform")!=status.get("target_platform"):
+            raise ValueError("设备配置在读取期间已变化")
+    else:
+        require_baseline(data,status)
+    return data,status["target_platform"],factory
+
+
+def export_config(path):
+    dev = hid.device()
+    dev.open_path(path)
+    try:
+        return read_baseline(dev)
+    finally:
+        dev.close()
 
 
 def snapshot(path):
@@ -160,16 +194,34 @@ def backup(data,directory):
     return file
 
 
-def sync_keys(path,original,edits,directory,platform):
+def sync_keys(path,original,edits,directory,platform,factory=False):
     if not edits:
         raise ValueError("没有待同步的按键")
-    data = patch_keys(original,edits)
+    still_current = (original,platform,factory)
+    return write_verified(path,still_current,patch_keys(original,edits),directory)
+
+
+def restore_keys(path,baseline,saved,directory):
+    original,_,_ = baseline
+    _,keys = configuration(original)
+    _,previous = configuration(saved)
+    edits = {i:previous[k]["press"] for i,k in enumerate(KEY_NAMES)
+             if keys[k]["press"]!=previous[k]["press"]}
+    if not edits:
+        raise ValueError("备份和当前八键动作一致")
+    return write_verified(path,baseline,patch_keys(original,edits),directory)
+
+
+def write_verified(path,baseline,data,directory):
+    original,platform,_ = baseline
     dev = hid.device()
     dev.open_path(path)
     try:
-        require_baseline(original,read_status(dev),platform)
+        if read_baseline(dev)!=baseline:
+            raise ValueError("设备配置已变化，请重新读取")
         backup(original,directory)
-        require_baseline(original,read_status(dev),platform)
+        if read_baseline(dev)!=baseline:
+            raise ValueError("备份后设备配置已变化，请重新读取")
         for packet in reports(data):
             if dev.send_feature_report(packet)!=64:
                 raise OSError("USB 写入未确认，请重新读取状态")
@@ -179,7 +231,8 @@ def sync_keys(path,original,edits,directory,platform):
                 break
         else:
             raise TimeoutError("键盘未确认保存，请读取状态后再处理")
-        require_baseline(data,read_status(dev),platform)
+        if read_baseline(dev)!=(data,platform,False):
+            raise ValueError("设备保存回读不一致，请重新读取")
         return data
     finally:
         dev.close()

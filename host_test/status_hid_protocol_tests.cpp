@@ -83,7 +83,7 @@ void rejects_malformed_requests() {
   assert(!ai_keyboard::decode_status_hid_request(
       payload.data(), payload.size(), &request));
 
-  payload = request_payload(1, 0x02);
+  payload = request_payload(1, 0x08);
   assert(!ai_keyboard::decode_status_hid_request(
       payload.data(), payload.size(), &request));
 
@@ -200,5 +200,17 @@ int main() {
   encodes_exact_status_chunks_and_reassembles_json();
   handles_chunk_boundaries_and_rejects_invalid_responses();
   response_stream_supersedes_stale_request_and_restarts_at_chunk_zero();
+  const auto request = request_payload(1, ai_keyboard::kStatusRequestFlagExportConfig);
+  ai_keyboard::StatusHidRequest decoded{};
+  assert(ai_keyboard::decode_status_hid_request(request.data(), request.size(), &decoded));
+  assert(decoded.flags == ai_keyboard::kStatusRequestFlagExportConfig);
+  ai_keyboard::StatusHidResponseStream export_stream;
+  const std::string maximum(ai_keyboard::kUsbConfigExportMaxLen,'x');
+  assert(export_stream.replace(1,maximum,ai_keyboard::kUsbConfigExportKind));
+  assert(export_stream.total_chunks()==41);
+  std::array<std::uint8_t,ai_keyboard::kStatusAppCommandPayloadLen> frame{};
+  assert(export_stream.encode_next(&frame));
+  assert(frame[0]==ai_keyboard::kUsbConfigExportKind);
+  assert(!export_stream.replace(1,maximum+"x",ai_keyboard::kUsbConfigExportKind));
   return 0;
 }

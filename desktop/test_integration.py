@@ -27,12 +27,9 @@ class Integration(unittest.TestCase):
         expected = json.loads(raw)
         expected["profiles"][0]["keys"]["KEY3"]["press"] = "paste"
         self.assertEqual(json.loads(patch_data),expected)
-        def status(data):
-            size,crc = board.fingerprint(data)
-            return dict(bytes=size,crc16=crc,target_platform="windows")
         ack = struct.pack("<7BHHB",17,3,0,1,7,1,1,*board.fingerprint(patch_data),1)
         with tempfile.TemporaryDirectory() as tmp, patch.object(board.hid,"device") as make, \
-                patch.object(board,"read_status",side_effect=[status(raw),status(raw),status(patch_data)]):
+                patch.object(board,"read_baseline",side_effect=[(raw,"windows",False),(raw,"windows",False),(patch_data,"windows",False)]):
             folder = Path(tmp)
             dev = make.return_value
             def write(packet):
@@ -47,14 +44,29 @@ class Integration(unittest.TestCase):
 
     def test_empty_or_changed_baseline_sends_no_write(self):
         import tempfile
-        size,crc = board.fingerprint(self.data)
-        for status in (dict(bytes=0,crc16=0),dict(bytes=size,crc16=crc^1)):
+        for observed in ((self.data,"windows",True),(b"other","windows",False)):
             with tempfile.TemporaryDirectory() as tmp, patch.object(board.hid,"device") as make, \
-                    patch.object(board,"read_status",return_value=status):
+                    patch.object(board,"read_baseline",return_value=observed):
                 with self.assertRaises(ValueError):
                     board.sync_keys(b"usb",self.data,{1:"copy"},Path(tmp),"windows")
                 make.return_value.send_feature_report.assert_not_called()
                 self.assertEqual(list(Path(tmp).iterdir()),[])
+
+    def test_factory_snapshot_and_restore_leave_current_network_and_encoder(self):
+        original = json.loads(self.data)
+        original["profiles"][0]["keys"]["KEY1"]["press"] = "voice_ptt_hold"
+        raw = json.dumps(original).encode()
+        with patch.object(board,"read_config",return_value=(raw,True)), \
+                patch.object(board,"read_status",return_value=dict(bytes=0,target_platform="windows")):
+            self.assertEqual(board.read_baseline(object()),(raw,"windows",True))
+        current = json.loads(self.data)
+        current["wifi_ssid"] = "synthetic new setting"
+        current["profiles"][0]["encoder"]["right"] = "scroll_axis_toggle"
+        baseline = (json.dumps(current).encode(),"windows",False)
+        with patch.object(board,"write_verified") as write:
+            board.restore_keys(b"usb",baseline,raw,Path("."))
+        current["profiles"][0]["keys"]["KEY1"]["press"] = "voice_ptt_hold"
+        self.assertEqual(json.loads(write.call_args.args[2]),current)
 
     def test_input_transient_overflow(self):
         fifo = queue.Queue(12)

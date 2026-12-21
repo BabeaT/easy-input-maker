@@ -3215,8 +3215,35 @@ bool sync_power_sample(AppContext* app, std::uint32_t now_ms, bool force) {
 void process_pending_status_refresh(AppContext* app, std::uint32_t now_ms) {
   ai_keyboard::StatusHidRequest usb_request{};
   std::uint32_t usb_request_epoch = 0;
-  const bool usb_requested =
+  bool usb_requested =
       app->usb.take_pending_status_request(&usb_request, &usb_request_epoch);
+  if (usb_requested && usb_request.flags == ai_keyboard::kStatusRequestFlagExportConfig) {
+    // Configuration bytes can contain credentials. This explicit request is
+    // handled only on the wired endpoint and never via published status.
+    std::string saved;
+    esp_err_t error = ESP_OK;
+    std::string reply;
+    if (app->config_store.load_config(&saved, &error)) {
+      if (saved == app->config_state.last_applied_json() &&
+          saved.size() <= ai_keyboard::kConfigMaxJsonLen) {
+        reply = "S" + saved;
+      }
+    } else if (error == ESP_ERR_NVS_NOT_FOUND &&
+               app->config_state.last_applied_json().empty()) {
+      // Snapshot the effective defaults. Restoring this snapshot restores
+      // behavior by saving these settings, without erasing any NVS keys.
+      reply = "F{\"schema\":\"ai_keyboard.v1\",\"target_platform\":\"";
+      reply += ai_keyboard::host_platform_name(app->config_state.target_platform());
+      reply += R"JSON(","profiles":[{"id":"default","keys":{"KEY1":{"press":"voice_ptt_hold"},"KEY2":{"press":{"hotkey":"Return"}},"KEY3":{"press":"edit_ptt_hold"},"KEY4":{"press":{"hotkey":"Backspace"}},"KEY5":{"press":"select_all"},"KEY6":{"press":"copy"},"KEY7":{"press":"paste"},"KEY8":{"press":"undo"}},"encoder":{"left":"disabled","right":"disabled","press":"scroll_axis_toggle"}}]})JSON";
+    }
+    if (reply.empty()) {
+      reply = "E";
+    }
+    app->usb.queue_status_response_for_epoch(usb_request.request_id, reply,
+                                             usb_request_epoch,
+                                             ai_keyboard::kUsbConfigExportKind);
+    usb_requested = false;
+  }
   const bool ble_requested =
       app->status_refresh_pending.exchange(false, std::memory_order_acq_rel);
   if (!usb_requested && !ble_requested) {

@@ -1320,16 +1320,7 @@ bool UsbHidTransport::queue_status_response(std::uint32_t request_id,
 bool UsbHidTransport::queue_status_response_for_epoch(
     std::uint32_t request_id,
     const std::string& status_json,
-    std::uint32_t expected_epoch) {
-  const auto total_chunks =
-      ai_keyboard::status_hid_response_chunk_count(status_json.size());
-  if (request_id == 0 || total_chunks == 0) {
-    ESP_LOGW(kTag,
-             "USB STATUS response invalid request=%08lx bytes=%u",
-             static_cast<unsigned long>(request_id),
-             static_cast<unsigned>(status_json.size()));
-    return false;
-  }
+    std::uint32_t expected_epoch, std::uint8_t kind) {
   apply_pending_lifetime_reset();
   if (!lock_current_epoch(expected_epoch)) {
     return false;
@@ -1341,11 +1332,12 @@ bool UsbHidTransport::queue_status_response_for_epoch(
              static_cast<unsigned long>(status_response_.request_id()),
              static_cast<unsigned long>(request_id));
   }
-  if (!status_response_.replace(request_id, status_json)) {
+  if (!status_response_.replace(request_id, status_json, kind)) {
     unlock_lifetime();
     return false;
   }
   status_response_epoch_ = expected_epoch;
+  const auto total_chunks = status_response_.total_chunks();
   unlock_lifetime();
   ESP_LOGI(kTag,
            "USB STATUS response queued request=%08lx bytes=%u chunks=%u",

@@ -15,9 +15,12 @@ inline constexpr std::size_t kStatusRequestPayloadLen = 16;
 inline constexpr std::uint8_t kStatusHidProtocolVersion = 1;
 inline constexpr std::uint8_t kStatusRequestFlagsNone = 0;
 inline constexpr std::uint8_t kStatusRequestFlagFresh = 0x01;
-inline constexpr std::uint8_t kStatusRequestKnownFlags = kStatusRequestFlagFresh;
+inline constexpr std::uint8_t kStatusRequestFlagExportConfig = 0x02;
+inline constexpr std::uint8_t kStatusRequestKnownFlags = 0x03;
 
 inline constexpr std::uint8_t kStatusResponseCommandKind = 0x04;
+inline constexpr std::uint8_t kUsbConfigExportKind = 0x06;
+inline constexpr std::size_t kUsbConfigExportMaxLen = 2049;
 inline constexpr std::size_t kStatusAppCommandPayloadLen = 63;
 inline constexpr std::size_t kStatusAppCommandHeaderLen = 4;
 inline constexpr std::size_t kStatusResponseMetadataLen = 9;
@@ -46,14 +49,16 @@ bool encode_status_hid_response_chunk(
     std::uint32_t request_id,
     std::string_view json,
     std::uint8_t chunk_index,
-    std::array<std::uint8_t, kStatusAppCommandPayloadLen>* out);
+    std::array<std::uint8_t, kStatusAppCommandPayloadLen>* out,
+    std::uint8_t kind = kStatusResponseCommandKind);
 
 // Owns the single USB status response currently being streamed. Replacing a
 // pending response is intentional: the App retries with a new request ID and
 // must never have that newer request silently consumed behind stale chunks.
 class StatusHidResponseStream {
  public:
-  bool replace(std::uint32_t request_id, std::string_view json);
+  bool replace(std::uint32_t request_id, std::string_view json,
+               std::uint8_t kind = kStatusResponseCommandKind);
   bool encode_next(
       std::array<std::uint8_t, kStatusAppCommandPayloadLen>* out) const;
   // Returns true when this send completed the response and reset the stream.
@@ -71,6 +76,7 @@ class StatusHidResponseStream {
   std::uint32_t request_id_ = 0;
   std::uint8_t next_chunk_ = 0;
   std::uint8_t total_chunks_ = 0;
+  std::uint8_t kind_ = kStatusResponseCommandKind;
 };
 
 }  // namespace ai_keyboard

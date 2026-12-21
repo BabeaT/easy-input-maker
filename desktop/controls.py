@@ -70,7 +70,7 @@ class Tools:
         ttk.Button(flow,text="运行工作流",command=self.workflow).pack(anchor="w",pady=10)
 
     def key_controls(self,keys):
-        self.key_status = tk.StringVar(value="连接 USB 键盘后，读取状态并核对原配置")
+        self.key_status = tk.StringVar(value="连接 USB 键盘后，读取并备份原配置")
         self.key_selection = tk.StringVar()
         self.selected_key = 0
         self.device_choice = tk.StringVar()
@@ -78,6 +78,7 @@ class Tools:
         self.selected_usb_path = None
         self.original_config = None
         self.original_platform = None
+        self.original_factory = False
         self.draft_keys = {}
         self.key_status_pending = False
         self.key_flash = None
@@ -119,8 +120,8 @@ class Tools:
         ttk.Button(edit,text="试运行客户端动作",command=self.preview_key).pack(fill="x",pady=4)
         strip = ttk.Frame(keys)
         strip.pack(fill="x",pady=(10,6))
-        for label,fn in [("读取设备状态",self.read_keyboard),
-                         ("核对原配置文件",self.import_keyboard),
+        for label,fn in [("读取键盘配置",self.read_keyboard),
+                         ("恢复八键备份",self.restore_keyboard),
                          ("监听实体键",self.listen),("停止监听",self.hid_stop.set)]:
             ttk.Button(strip,text=label,command=fn).pack(side="left",padx=(0,5))
         self.sync_button = ttk.Button(strip,text="备份并同步改动",command=self.sync)
@@ -241,21 +242,29 @@ class Tools:
 
     def read_keyboard(self):
         def work(path):
-            status = board.snapshot(path)
-            return "status",status["bytes"]
-        self.key_task("正在读取 USB 配置状态",work)
+            data,platform,factory = board.export_config(path)
+            board.backup(data,core.DATA/"Backups"/"Keymap")
+            return "baseline",(data,platform,factory)
+        self.key_task("正在读取并备份 USB 配置",work)
 
-    def import_keyboard(self):
-        if self.key_status_pending:return
-        file = filedialog.askopenfilename(filetypes=[("Maker 配置 JSON","*.json")])
+    def restore_keyboard(self):
+        if self.key_status_pending or not self.original_config:
+            self.key_status.set("请先读取当前键盘配置")
+            return
+        folder = core.DATA/"Backups"/"Keymap"
+        file = filedialog.askopenfilename(initialdir=folder,filetypes=[("Maker 配置 JSON","*.json")])
         if not file:return
+        if not messagebox.askyesno("恢复八键",
+                "从备份恢复八键动作，保留当前旋钮和网络设置？",default="no"):
+            return
+        platform = self.original_platform
+        baseline = self.original_config,platform,self.original_factory
         def work(path):
             with Path(file).open("rb") as source:
                 data = source.read(2049)
-            status = board.snapshot(path)
-            board.require_baseline(data,status)
-            return "baseline",(data,status["target_platform"])
-        self.key_task("正在核对原配置与设备指纹",work)
+            restored = board.restore_keys(path,baseline,data,folder)
+            return "restored",(restored,platform,False)
+        self.key_task("正在备份当前配置并恢复八键",work)
 
     def handle_key_task(self,kind,value):
         self.key_status_pending = False
@@ -263,22 +272,21 @@ class Tools:
         if kind=="error":
             self.original_config = None
             self.key_status.set(value)
-        elif kind=="status":
-            self.original_config = None
-            self.original_platform = None
-            self.key_status.set(f"设备有 {value} 字节配置，请核对原配置文件"
-                                if value else "设备为出厂配置，当前固件无法完整导出，同步已锁定")
         else:
-            data,platform = value[:2]
-            self.original_config,self.original_platform = data,platform
+            data,platform,factory = value
+            self.original_config,self.original_platform,self.original_factory = data,platform,factory
             if kind=="saved":
                 for index,(action,_) in self.draft_keys.items():
                     self.bindings[index].set(action)
                     self.live_actions[index] = action
                 self.draft_keys.clear()
                 self.draft_params.clear()
+            elif kind=="restored":
+                self.draft_keys.clear()
+                self.draft_params.clear()
             _,keys = board.configuration(data)
             reverse = {wire:label for label,wire in board.NATIVE.items()}
+            reverse.update(voice_ptt_hold="原语音输入",edit_ptt_hold="原语音编辑")
             for index,name in enumerate(board.KEY_NAMES):
                 action = keys[name]["press"]
                 if isinstance(action,dict):
@@ -291,7 +299,8 @@ class Tools:
                 if index not in self.draft_keys:
                     self.key_values[index] = action.get("text",action.get("hotkey","")) if isinstance(action,dict) else ""
             persisted = self.save() if kind=="saved" else True
-            note = "已同步 · 键盘已确认" if kind=="saved" else "原配置已核对"
+            note = {"saved":"已同步 · 键盘已确认","restored":"八键已恢复 · 键盘已确认"}.get(
+                kind,"原配置已读取并备份")
             if not persisted:
                 note += "，客户端动作保存失败"
             self.key_status.set(note)
@@ -378,8 +387,9 @@ class Tools:
             self.key_status.set("客户端设置保存失败，未开始同步")
             return
         original,platform = self.original_config,self.original_platform
+        factory = self.original_factory
         edits = {i:value for i,(_,value) in self.draft_keys.items()}
         def work(path):
-            data = board.sync_keys(path,original,edits,core.DATA/"Backups"/"Keymap",platform)
-            return "saved",(data,platform)
+            data = board.sync_keys(path,original,edits,core.DATA/"Backups"/"Keymap",platform,factory)
+            return "saved",(data,platform,False)
         self.key_task("正在备份原配置并等待键盘确认",work)

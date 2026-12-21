@@ -87,7 +87,8 @@ class UsbHidTransport {
   bool queue_status_response(std::uint32_t request_id, const std::string& status_json);
   bool queue_status_response_for_epoch(std::uint32_t request_id,
                                        const std::string& status_json,
-                                       std::uint32_t expected_epoch);
+                                       std::uint32_t expected_epoch,
+                                       std::uint8_t kind = ai_keyboard::kStatusResponseCommandKind);
   void poll_pending_reports();
   void poll_status_response();
   bool status_response_pending() const;

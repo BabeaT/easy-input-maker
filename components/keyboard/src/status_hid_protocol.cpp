@@ -54,7 +54,8 @@ bool decode_status_hid_request(const std::uint8_t* data,
   const auto request_id = read_u32_le(data + 4);
   const auto flags = data[8];
   if (request_id == 0 ||
-      (flags & static_cast<std::uint8_t>(~kStatusRequestKnownFlags)) != 0) {
+      (flags & static_cast<std::uint8_t>(~kStatusRequestKnownFlags)) != 0 ||
+      (flags != 0 && (flags & (flags - 1)) != 0)) {
     return false;
   }
   for (std::size_t index = 9; index < kStatusRequestPayloadLen; ++index) {
@@ -84,17 +85,20 @@ bool encode_status_hid_response_chunk(
     std::uint32_t request_id,
     std::string_view json,
     std::uint8_t chunk_index,
-    std::array<std::uint8_t, kStatusAppCommandPayloadLen>* out) {
+    std::array<std::uint8_t, kStatusAppCommandPayloadLen>* out, std::uint8_t kind) {
   if (request_id == 0 || out == nullptr) {
     return false;
   }
-  const auto total_chunks = status_hid_response_chunk_count(json.size());
+  const auto total_chunks = kind == kUsbConfigExportKind && !json.empty() &&
+                                    json.size() <= kUsbConfigExportMaxLen
+      ? (json.size() + kStatusResponseJsonPerChunk - 1) / kStatusResponseJsonPerChunk
+      : kind == kStatusResponseCommandKind ? status_hid_response_chunk_count(json.size()) : 0;
   if (total_chunks == 0 || chunk_index >= total_chunks) {
     return false;
   }
 
   out->fill(0);
-  (*out)[0] = kStatusResponseCommandKind;
+  (*out)[0] = kind;
   (*out)[1] = chunk_index;
   (*out)[2] = total_chunks;
 
@@ -117,15 +121,16 @@ bool encode_status_hid_response_chunk(
 }
 
 bool StatusHidResponseStream::replace(std::uint32_t request_id,
-                                      std::string_view json) {
-  const auto total_chunks = status_hid_response_chunk_count(json.size());
-  if (request_id == 0 || total_chunks == 0) {
+                                      std::string_view json, std::uint8_t kind) {
+  std::array<std::uint8_t, kStatusAppCommandPayloadLen> first{};
+  if (!encode_status_hid_response_chunk(request_id, json, 0, &first, kind)) {
     return false;
   }
   json_.assign(json.data(), json.size());
   request_id_ = request_id;
   next_chunk_ = 0;
-  total_chunks_ = total_chunks;
+  total_chunks_ = first[2];
+  kind_ = kind;
   return true;
 }
 
@@ -134,7 +139,7 @@ bool StatusHidResponseStream::encode_next(
   if (!pending()) {
     return false;
   }
-  return encode_status_hid_response_chunk(request_id_, json_, next_chunk_, out);
+  return encode_status_hid_response_chunk(request_id_, json_, next_chunk_, out, kind_);
 }
 
 bool StatusHidResponseStream::mark_next_sent() {
