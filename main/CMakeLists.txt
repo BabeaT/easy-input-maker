@@ -81,6 +81,31 @@ idf_component_register(
     ${easy_input_main_requires}
 )
 
+# Keep the existing HID interface and add one standards-based UAC1 microphone
+# function. The managed esp_tinyusb wrapper intentionally exposes no Audio
+# Kconfig, so the class driver and this component must share the same explicit
+# TinyUSB compile-time contract.
+set(easy_input_tinyusb_audio_definitions
+  CFG_TUD_AUDIO=1
+  CFG_TUD_AUDIO_ENABLE_EP_IN=1
+  CFG_TUD_AUDIO_FUNC_1_EP_IN_SZ_MAX=34
+  CFG_TUD_AUDIO_FUNC_1_EP_IN_SW_BUF_SZ=2048
+  CFG_TUD_AUDIO_EP_IN_FLOW_CONTROL=1
+)
+target_compile_definitions(
+  ${COMPONENT_LIB}
+  PRIVATE ${easy_input_tinyusb_audio_definitions}
+)
+idf_component_get_property(
+  easy_input_tinyusb_lib
+  espressif__tinyusb
+  COMPONENT_LIB
+)
+target_compile_definitions(
+  ${easy_input_tinyusb_lib}
+  PUBLIC ${easy_input_tinyusb_audio_definitions}
+)
+
 if(EASY_INPUT_BOARD STREQUAL "v2")
   target_compile_definitions(${COMPONENT_LIB} PRIVATE EASY_INPUT_BOARD_V2=1)
 endif()

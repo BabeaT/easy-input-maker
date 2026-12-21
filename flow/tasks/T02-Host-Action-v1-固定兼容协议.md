@@ -29,6 +29,13 @@
 
 **冲突门结论**：没有发现现有项目明确占用 App Command kind `0x05`，没有发现 63 字节容器无法承载固定字段，也没有发现与项目约定直接冲突的事实；因此按授权立即写入本合同，不停止等待第二次确认。
 
+### 2026-10-03 · 课程起点复核
+
+- 当前检出 `course/host-action-v1-starter`。USB／BLE 描述符仍为 Report ID `0x11` 的 63 字节 payload；现有发送函数以零初始化报告、写入 4 字节头并只复制声明长度的数据。36 字节 UUID 占用 `[4..39]`，`[40..62]` 保持零填充，有 23 字节余量。
+- `0x04` 仍是状态响应 kind；在当前 App Command kind 定义中未见 `0x05` 被占用。当前 starter 的配置、Keymap、事件和发送端尚无 Host Action 实现，这是课程起点的预期状态。
+- 非键盘固件事件的现有路由返回 `UsbFirst`：有 USB endpoint epoch 时只交给 USB，无 USB owner 时才交给 BLE；USB 已选中后即使发送失败也不转送 BLE。未来 Host Action 应复用这个单通道语义。
+- 以上仅是当前源码的静态合同核对；本次未运行测试、构建或设备验证。后续实现涉及配置校验与持久化、Keymap／事件、共享编码、USB／BLE 适配、能力声明与 BLE 状态预算。目录、类和函数名称由实现时决定，不属于 v1 固定字段。
+
 ## Host Action v1 冻结合同
 
 ### 1. 配置保存与 UUID 校验
@@ -49,7 +56,7 @@
 | payload `[2]` total chunks | `1` |
 | payload `[3]` data length | `36` |
 | payload `[4..39]` data | 不带 `host_action:` 前缀的 36 字节 UUID ASCII |
-| payload `[40..62]` | 现有 63 字节 App Command 容器余量，不是 Host Action 数据 |
+| payload `[40..62]` | 现有 63 字节 App Command 容器余量，保持零填充，不是 Host Action 数据 |
 
 - 63 字节只表示现有 App Command 消息容器大小，不是 Host Action 数据长度；Host Action v1 的 data length 固定为 36。
 - App Command kind `0x04` 已用于状态响应，Host Action v1 不得复用或改写 `0x04`。
@@ -73,7 +80,7 @@
 - Host Action v1 的以上字段已经冻结。
 - 未来如需任何不兼容变化，必须使用新的协议版本和新的能力声明；不得在仍宣称 v1 时静默改写字段、校验、事件或发送语义。
 
-## 后续完整改动层（不得缺项）
+## 后续完整改动语义层（不得缺项）
 
 > 下列内容是完整实现必须覆盖的范围。本节点不自行拆分或实现这些代码；能力声明的时间点已经固定。
 

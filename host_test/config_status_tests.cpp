@@ -1,13 +1,72 @@
 #include <cassert>
+#include <cstdio>
 #include <cstdint>
 #include <limits>
 #include <string>
 
 #include "keyboard/config_status.h"
+#include "keyboard/ble_status_wire.h"
 
 namespace {
 
 static_assert(ai_keyboard::kConfigStatusGattSafeLen <= 512);
+
+bool is_valid_utf8(const std::string& value);
+
+void assert_host_action_capability(const std::string& json) {
+  const std::string field = R"("host_action_v1":true)";
+  const auto first = json.find(field);
+  assert(first != std::string::npos);
+  assert(json.find(field, first + field.size()) == std::string::npos);
+  assert(json.find(R"("host_action_v1":false)") == std::string::npos);
+  assert(json.find(R"("host_action_v1":"true")") == std::string::npos);
+}
+
+void assert_final_published_variant(const char* name,
+                                    const std::string& base,
+                                    bool battery) {
+  assert_host_action_capability(base);
+  assert(is_valid_utf8(base));
+  assert(base.size() <= ai_keyboard::kConfigStatusGattSafeLen);
+  std::string wire;
+  if (battery) {
+    wire = ai_keyboard::append_ble_status_wire_json(
+        base, {true, true, UINT16_MAX, UINT16_MAX, UINT16_MAX});
+  } else {
+    ai_keyboard::BleDetailedStatusWireSnapshot details{};
+    details.connected = true;
+    details.update_in_flight = true;
+    details.connection_handle = UINT16_MAX;
+    details.parameters_valid = true;
+    details.interval = UINT16_MAX;
+    details.latency = UINT16_MAX;
+    details.supervision_timeout = UINT16_MAX;
+    details.update_status = std::numeric_limits<std::int32_t>::min();
+    details.queued_reports = UINT32_MAX;
+    details.enqueued_reports = UINT32_MAX;
+    details.transmitted_reports = UINT32_MAX;
+    details.dropped_reports = UINT32_MAX;
+    details.retryable_reports = UINT32_MAX;
+    details.hid_queue_high_watermark = UINT32_MAX;
+    details.queued_wheel_reports = UINT32_MAX;
+    details.enqueued_wheel_reports = UINT32_MAX;
+    details.coalesced_wheel_reports = UINT32_MAX;
+    details.transmitted_wheel_reports = UINT32_MAX;
+    details.dropped_wheel_reports = UINT32_MAX;
+    wire = ai_keyboard::append_ble_detailed_status_wire_json(base, details);
+  }
+  assert_host_action_capability(wire);
+  assert(is_valid_utf8(wire));
+  assert(wire.size() <= ai_keyboard::kConfigStatusGattSafeLen);
+  const auto quiet_wire = battery
+      ? ai_keyboard::append_ble_status_wire_json(base, {})
+      : ai_keyboard::append_ble_detailed_status_wire_json(base, {});
+  assert_host_action_capability(quiet_wire);
+  assert(is_valid_utf8(quiet_wire));
+  assert(quiet_wire.size() <= ai_keyboard::kConfigStatusGattSafeLen);
+  std::printf("status variant %s base=%zu final_max=%zu final_quiet=%zu bytes\n",
+              name, base.size(), wire.size(), quiet_wire.size());
+}
 
 bool is_valid_utf8(const std::string& value) {
   std::size_t index = 0;
@@ -59,11 +118,12 @@ void assert_sync_core(const std::string& json,
   assert(json.find(R"("target_platform":")" + target_platform + R"(")") !=
          std::string::npos);
   const auto expected_capabilities = !legacy_capabilities
-      ? R"("capabilities":{"config_max_bytes":2048})"
+      ? R"("capabilities":{"config_max_bytes":2048,"host_action_v1":true})"
       : (usb_management
-             ? R"("capabilities":{"semantic_actions":true,"offline_platform_switch":true,"config_max_bytes":2048,"usb_management_v1":true})"
-             : R"("capabilities":{"semantic_actions":true,"offline_platform_switch":true,"config_max_bytes":2048})");
+             ? R"("capabilities":{"semantic_actions":true,"offline_platform_switch":true,"config_max_bytes":2048,"usb_management_v1":true,"host_action_v1":true})"
+             : R"("capabilities":{"semantic_actions":true,"offline_platform_switch":true,"config_max_bytes":2048,"host_action_v1":true})");
   assert(json.find(expected_capabilities) != std::string::npos);
+  assert_host_action_capability(json);
   assert(json.find(saved ? R"("saved":true)" : R"("saved":false)") !=
          std::string::npos);
 }
@@ -355,6 +415,7 @@ void long_press_diagnostic_status_is_self_contained_and_gatt_safe() {
   assert(json.find(R"("poll_ms")") == std::string::npos);
   assert(json.find(R"("diag":{"compact":true,"board":"v2")") != std::string::npos);
   assert(json.size() <= ai_keyboard::kConfigStatusGattSafeLen);
+  assert_final_published_variant("diag", json, false);
 }
 
 void clips_long_audio_error_and_stays_gatt_safe() {
@@ -482,6 +543,7 @@ void oversized_runtime_status_preserves_audio_control_progress() {
          std::string::npos);
   assert(json.find(R"("power")") == std::string::npos);
   assert(json.size() <= ai_keyboard::kConfigStatusGattSafeLen);
+  assert_final_published_variant("status_audio_compact", json, false);
 }
 
 void stored_boot_status_keeps_config_fingerprint_when_full_status_is_too_large() {
@@ -517,6 +579,7 @@ void stored_boot_status_keeps_config_fingerprint_when_full_status_is_too_large()
   // force the compact fallback to drop audio details. The persisted config
   // fingerprint and sync core remain the non-negotiable recovery contract.
   assert(json.size() <= ai_keyboard::kConfigStatusGattSafeLen);
+  assert_final_published_variant("boot_compact", json, false);
 }
 
 void compact_status_clipping_preserves_utf8_codepoint_boundaries() {
@@ -566,6 +629,12 @@ void config_confirmation_omits_diagnostics_and_is_gatt_safe() {
   assert(json.find(R"("power")") == std::string::npos);
   assert(json.find(R"("diag")") == std::string::npos);
   assert(json.size() <= ai_keyboard::kConfigStatusGattSafeLen);
+  assert_final_published_variant("confirmation", json, false);
+
+  snapshot.phase = "platform";
+  const auto platform_json =
+      ai_keyboard::build_config_confirmation_status_json(snapshot);
+  assert_final_published_variant("platform_confirmation", platform_json, false);
 }
 
 void includes_fresh_battery_metadata() {
@@ -622,6 +691,17 @@ void includes_fresh_battery_metadata() {
   assert(json.find(R"("cycle_deep_ms")") == std::string::npos);
   assert(json.find(R"("cycle_flags")") == std::string::npos);
   assert(json.size() <= ai_keyboard::kConfigStatusGattSafeLen);
+  assert_final_published_variant("battery_fresh", json, true);
+}
+
+void minimal_live_status_measures_detailed_ble_overlay() {
+  ai_keyboard::ConfigStatusSnapshot snapshot;
+  snapshot.firmware = "v";
+  snapshot.phase = "status";
+  snapshot.status = "ok";
+  snapshot.saved = true;
+  const auto json = ai_keyboard::build_config_status_json(snapshot);
+  assert_final_published_variant("status_minimal", json, false);
 }
 
 void battery_status_is_bounded_at_counter_limits_and_keeps_power() {
@@ -663,6 +743,7 @@ void battery_status_is_bounded_at_counter_limits_and_keeps_power() {
   assert(json.find(R"("last_wake":"wwwwwwwwwwww")") != std::string::npos);
   assert(json.find(R"("cycle_seq")") == std::string::npos);
   assert(json.size() <= ai_keyboard::kConfigStatusGattSafeLen);
+  assert_final_published_variant("battery_worst", json, true);
 }
 
 void escapes_status_strings() {
@@ -694,6 +775,7 @@ void legacy_status_omits_optional_speaker_probe() {
   const auto json = ai_keyboard::build_config_status_json(snapshot);
   assert(json.find(R"("spk":)") == std::string::npos);
   assert(json.size() <= ai_keyboard::kConfigStatusGattSafeLen);
+  assert_final_published_variant("status_full", json, false);
 }
 
 void battery_status_keeps_current_power_before_optional_speaker_evidence() {
@@ -733,6 +815,7 @@ void battery_status_keeps_current_power_before_optional_speaker_evidence() {
   assert(json.find(R"("last_wake":"boot")") != std::string::npos);
   assert(json.find(R"("spk":)") == std::string::npos);
   assert(json.size() <= ai_keyboard::kConfigStatusGattSafeLen);
+  assert_final_published_variant("battery_speaker", json, true);
 }
 
 void speaker_probe_worst_case_is_versioned_complete_and_gatt_safe() {
@@ -811,6 +894,12 @@ void speaker_probe_worst_case_is_versioned_complete_and_gatt_safe() {
   assert(json.find(R"("ptt_hotkey")") == std::string::npos);
   assert(json.find(R"("semantic_actions")") == std::string::npos);
   assert(json.size() <= ai_keyboard::kConfigStatusGattSafeLen);
+  assert_final_published_variant("speaker_probe_worst", json, false);
+}
+
+void fixed_status_fallback_keeps_host_action_capability() {
+  const std::string base = ai_keyboard::kConfigStatusFallbackJson;
+  assert_final_published_variant("fixed_fallback", base, false);
 }
 
 int main() {
@@ -826,10 +915,12 @@ int main() {
   compact_status_clipping_preserves_utf8_codepoint_boundaries();
   config_confirmation_omits_diagnostics_and_is_gatt_safe();
   includes_fresh_battery_metadata();
+  minimal_live_status_measures_detailed_ble_overlay();
   battery_status_is_bounded_at_counter_limits_and_keeps_power();
   escapes_status_strings();
   legacy_status_omits_optional_speaker_probe();
   battery_status_keeps_current_power_before_optional_speaker_evidence();
   speaker_probe_worst_case_is_versioned_complete_and_gatt_safe();
+  fixed_status_fallback_keeps_host_action_capability();
   return 0;
 }

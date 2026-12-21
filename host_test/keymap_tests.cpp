@@ -3,6 +3,7 @@
 
 #include "keyboard/config_state.h"
 #include "keyboard/hid_keycode.h"
+#include "keyboard/host_action_protocol.h"
 #include "keyboard/keymap.h"
 
 using ai_keyboard::ActionKind;
@@ -101,6 +102,57 @@ void fixed_text_actions_emit_text_event_on_press_only() {
   assert(down.kind == FirmwareEventKind::FixedText);
   assert(down.value == "给我说中文");
   assert(up.kind == FirmwareEventKind::None);
+}
+
+void host_action_emits_once_on_press_and_never_on_release() {
+  const std::string value =
+      "host_action:12345678-1234-1234-1234-123456789abc";
+  ai_keyboard::Action action{ActionKind::HostAction, ""};
+  action.host_action = value;
+
+  const auto down = ai_keyboard::event_for_action(
+      action, ai_keyboard::InputPhase::Pressed, "", "");
+  const auto up = ai_keyboard::event_for_action(
+      action, ai_keyboard::InputPhase::Released, "", "");
+  assert(down.kind == FirmwareEventKind::HostAction);
+  assert(down.value == value);
+  assert(up.kind == FirmwareEventKind::None);
+  assert(up.value.empty());
+
+  action.host_action =
+      "host_action:12345678-1234-1234-1234-123456789abC";
+  const auto invalid = ai_keyboard::event_for_action(
+      action, ai_keyboard::InputPhase::Pressed, "", "");
+  assert(invalid.kind == FirmwareEventKind::None);
+}
+
+void host_action_wire_payload_has_only_the_uuid_and_zero_padding() {
+  const std::string uuid = "12345678-1234-1234-1234-123456789abc";
+  std::array<std::uint8_t, ai_keyboard::kHostActionPayloadLen> payload{};
+
+  static_assert(ai_keyboard::kHostActionReportId == 0x11);
+  static_assert(ai_keyboard::kHostActionCommandKind == 0x05);
+  static_assert(ai_keyboard::kHostActionCommandKind !=
+                ai_keyboard::kStatusResponseCommandKind);
+  assert(ai_keyboard::encode_host_action_v1("host_action:" + uuid, &payload));
+  assert(payload.size() == 63);
+  assert(payload[0] == 0x05);
+  assert(payload[1] == 0);
+  assert(payload[2] == 1);
+  assert(payload[3] == 36);
+  for (std::size_t index = 0; index < uuid.size(); ++index) {
+    assert(payload[4 + index] == static_cast<std::uint8_t>(uuid[index]));
+  }
+  for (std::size_t index = 40; index < payload.size(); ++index) {
+    assert(payload[index] == 0);
+  }
+
+  payload.fill(0xAA);
+  assert(!ai_keyboard::encode_host_action_v1(
+      "host_action:12345678-1234-1234-1234-123456789abC", &payload));
+  for (const auto byte : payload) {
+    assert(byte == 0);
+  }
 }
 
 void custom_hotkey_actions_emit_press_and_release_events() {
@@ -212,6 +264,8 @@ int main() {
   edit_hold_actions_emit_edit_hotkey_events();
   disabled_actions_emit_no_event();
   fixed_text_actions_emit_text_event_on_press_only();
+  host_action_emits_once_on_press_and_never_on_release();
+  host_action_wire_payload_has_only_the_uuid_and_zero_padding();
   custom_hotkey_actions_emit_press_and_release_events();
   semantic_actions_resolve_for_each_target_platform();
   default_eight_keys_emit_exact_hid_for_both_platforms();

@@ -1,0 +1,13 @@
+$ErrorActionPreference = 'Stop'
+Set-Location $PSScriptRoot
+py -3.13 -m venv .venv
+if ($LASTEXITCODE -ne 0) { throw 'Python 3.13 is required' }
+& .venv/Scripts/python.exe -m pip install -r requirements.txt
+if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed' }
+$shell = New-Object -ComObject WScript.Shell
+$shortcut = $shell.CreateShortcut((Join-Path $PSScriptRoot 'BabeaT Studio.lnk'))
+$shortcut.TargetPath = Join-Path $PSScriptRoot '.venv/Scripts/pythonw.exe'
+$shortcut.Arguments = '"' + (Join-Path $PSScriptRoot 'client.py') + '"'
+$shortcut.WorkingDirectory = $PSScriptRoot
+$shortcut.Save()
+Write-Output 'Install models using README.md before starting dictation.'

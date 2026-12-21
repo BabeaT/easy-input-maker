@@ -118,8 +118,9 @@ static_assert(std::is_same_v<
                       SpeakerAssetsRuntimeActionExecutor*>())),
               SpeakerAssetsRuntimeCore::StepOutcome>);
 
-std::string read_source(const std::string& relative_path) {
-  std::ifstream input(std::string(EASY_INPUT_REPO_ROOT) + "/" + relative_path);
+std::string read_source(const std::string& relative_path, bool binary = false) {
+  std::ifstream input(std::string(EASY_INPUT_REPO_ROOT) + "/" + relative_path,
+                      binary ? std::ios::binary : std::ios::in);
   assert(input.good());
   std::ostringstream contents;
   contents << input.rdbuf();
@@ -1218,7 +1219,7 @@ void speaker_opus_probe_is_conditional_fixed_and_reusable() {
       read_source("main/platform/speaker_output.cpp");
   const auto app_main = read_source("main/app_main.cpp");
   const auto fixture = read_source(
-      "diagnostics/speaker_opus_probe/assets/easyinput_boot_probe.ogg");
+      "diagnostics/speaker_opus_probe/assets/easyinput_boot_probe.ogg", true);
   const auto input_handler = section(
       app_main,
         "bool handle_input_event(const easy_input::InputEvent& event, void* context) {",
@@ -3515,19 +3516,101 @@ void runtime_logs_do_not_emit_user_or_device_identifiers() {
   }
 }
 
-void course_starter_does_not_ship_host_action_implementation() {
+void usb_microphone_is_uac1_and_uses_the_existing_power_arbiter() {
+  const auto usb = read_source("main/platform/usb_hid.cpp");
+  const auto usb_header = read_source("main/platform/usb_hid.h");
+  const auto app = read_source("main/app_main.cpp");
+  const auto build = read_source("main/CMakeLists.txt");
+
+  assert(usb.find("TUD_AUDIO10_MIC_ONE_CH_DESCRIPTOR") !=
+         std::string::npos);
+  assert(usb.find("kUsbMicrophoneSampleRate = 16000") !=
+         std::string::npos);
+  assert(usb.find("kUsbMicrophoneFrameSamples = 320") !=
+         std::string::npos);
+  assert(usb.find("kUsbAudioEndpoint = 0x82") != std::string::npos);
+  assert(usb.find("TUD_HID_DESCRIPTOR(0, 4, false") !=
+         std::string::npos);
+  assert(usb.find("audio_io_arbiter_->request_microphone(") !=
+         std::string::npos);
+  assert(usb.find("audio_io_arbiter_->microphone_hardware_ready(") !=
+         std::string::npos);
+  assert(usb.find("audio_io_arbiter_->finish_microphone(") !=
+         std::string::npos);
+  assert(usb.find("I2S_STD_SLOT_RIGHT") != std::string::npos);
+  assert(usb_header.find("bool microphone_streaming() const;") !=
+         std::string::npos);
+  assert(app.find("app.usb.set_audio_io_arbiter(&app.audio_io_arbiter)") !=
+         std::string::npos);
+  assert(app.find("if (app->usb.microphone_streaming())") !=
+         std::string::npos);
+  assert(build.find("CFG_TUD_AUDIO=1") != std::string::npos);
+  assert(build.find("CFG_TUD_AUDIO_ENABLE_EP_IN=1") !=
+         std::string::npos);
+  assert(build.find("CFG_TUD_AUDIO_FUNC_1_EP_IN_SZ_MAX=34") !=
+         std::string::npos);
+}
+
+void host_action_uses_shared_payload_and_one_existing_transport_owner() {
   const auto app = read_source("main/app_main.cpp");
   const auto usb = read_source("main/platform/usb_hid.cpp");
   const auto ble = read_source("main/platform/ble_hid.cpp");
-  const auto config = read_source("components/keyboard/src/config_payload.cpp");
-  const auto keymap = read_source("components/keyboard/include/keyboard/keymap.h");
   const auto status = read_source("components/keyboard/src/config_status.cpp");
 
-  for (const auto* source : {&app, &usb, &ble, &config, &keymap, &status}) {
-    assert(source->find("FirmwareEventKind::HostAction") == std::string::npos);
-    assert(source->find("host_action_protocol.h") == std::string::npos);
-    assert(source->find("host_action_v1") == std::string::npos);
-  }
+  const auto dispatch = section(app,
+      "void dispatch_firmware_event(", "void dispatch_encoder_press_click(");
+  assert(dispatch.find("case ai_keyboard::FirmwareEventKind::HostAction:") !=
+         std::string::npos);
+  assert(dispatch.find("route_for_firmware_event(event, app->ble.connected())") !=
+         std::string::npos);
+  const auto compact_dispatch = without_ascii_whitespace(dispatch);
+  assert(compact_dispatch.find(
+      "if(usb_epoch!=0){if(!app->usb.send_firmware_event_for_epoch(") !=
+         std::string::npos);
+  assert(compact_dispatch.find(
+      "return;}if(!app->ble.send_firmware_event(source,event))") !=
+         std::string::npos);
+
+  const auto usb_send = section(usb,
+      "bool UsbHidTransport::send_firmware_event_for_epoch(",
+      "bool UsbHidTransport::tap_hotkey(");
+  assert(usb_send.find("case ai_keyboard::FirmwareEventKind::HostAction:") !=
+         std::string::npos);
+  assert(usb_send.find("send_host_action_command(event.value, expected_epoch)") !=
+         std::string::npos);
+  const auto usb_host_action = section(usb,
+      "bool UsbHidTransport::send_host_action_command(",
+      "bool UsbHidTransport::queue_app_command_report(");
+  const auto compact_usb = without_ascii_whitespace(usb_host_action);
+  assert(compact_usb.find("ai_keyboard::encode_host_action_v1(value,&report)") !=
+         std::string::npos);
+  assert(compact_usb.find("lock_current_epoch(expected_epoch)") !=
+         std::string::npos);
+  assert(compact_usb.find("push_app_command_payload_locked(report,2,expected_epoch)") !=
+         std::string::npos);
+  const auto usb_queue = section(usb,
+      "bool UsbHidTransport::push_app_command_payload_locked(",
+      "bool UsbHidTransport::send_fixed_text_command(");
+  assert(usb_queue.find("pending_app_command_reports_.push(") !=
+         std::string::npos);
+  assert(usb_queue.find("report.data()") != std::string::npos);
+
+  const auto ble_send = section(ble,
+      "bool BleHidTransport::send_firmware_event_for_owner(",
+      "bool BleHidTransport::send_keyboard_report(");
+  const auto compact_ble = without_ascii_whitespace(ble_send);
+  assert(compact_ble.find("caseai_keyboard::FirmwareEventKind::HostAction:") !=
+         std::string::npos);
+  assert(compact_ble.find("ai_keyboard::encode_host_action_v1(event.value,&report)") !=
+         std::string::npos);
+  assert(compact_ble.find("send_input_report(ai_keyboard::kHostActionReportId,") !=
+         std::string::npos);
+  assert(compact_ble.find("report.data(),report.size()") !=
+         std::string::npos);
+  assert(compact_ble.find("ai_keyboard::HidReportClass::AppCommand,expected_owner") !=
+         std::string::npos);
+
+  assert(status.find("host_action_v1") != std::string::npos);
 }
 
 void config_status_publication_uses_shared_bounded_ble_encoders() {
@@ -3587,7 +3670,8 @@ int main() {
   ble_persistence_is_capacity_safe_and_migrated_before_advertising();
   peripheral_power_lifecycle_is_system_owned_and_ordered();
   runtime_logs_do_not_emit_user_or_device_identifiers();
-  course_starter_does_not_ship_host_action_implementation();
+  usb_microphone_is_uac1_and_uses_the_existing_power_arbiter();
+  host_action_uses_shared_payload_and_one_existing_transport_owner();
   config_status_publication_uses_shared_bounded_ble_encoders();
   return 0;
 }

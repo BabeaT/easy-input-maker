@@ -1,4 +1,6 @@
 #include "platform/ble_hid.h"
+#include "platform/ble_voice.h"
+#include "keyboard/voice_frame.h"
 
 #include <algorithm>
 #include <array>
@@ -19,6 +21,7 @@
 #include "keyboard/ble_status_wire.h"
 #include "keyboard/config_status.h"
 #include "keyboard/hid_keycode.h"
+#include "keyboard/host_action_protocol.h"
 #include "platform/nvs_store.h"
 #include "sdkconfig.h"
 
@@ -51,7 +54,7 @@ constexpr std::uint16_t kBleHidVersion = 0x010A;
 // Revision 5 establishes the versioned CCCD migration epoch. Public UUIDs and
 // report descriptors remain unchanged; old characteristic-handle subscriptions
 // are retired before the new revision is advertised.
-constexpr std::uint8_t kGattSchemaRevision = 5;
+constexpr std::uint8_t kGattSchemaRevision = 6;
 constexpr std::uint8_t kReportIdKeyboard = 0x01;
 constexpr std::uint8_t kReportIdMouse = 0x02;
 constexpr std::uint8_t kReportIdConfig = 0x10;
@@ -68,6 +71,7 @@ static_assert(kReportIdAppCommand ==
               ai_keyboard::kFixedTextAppCommandReportId);
 static_assert(kAppCommandReportPayloadLen ==
               ai_keyboard::kFixedTextAppCommandPayloadLen);
+static_assert(kReportIdAppCommand == ai_keyboard::kHostActionReportId);
 static_assert(kAppCommandHeaderLen ==
               ai_keyboard::kFixedTextAppCommandHeaderLen);
 static_assert(kAppCommandChunkDataLen ==
@@ -588,6 +592,91 @@ const ble_gatt_chr_def kConfigCharacteristics[] = {
     {},
 };
 
+// Only the NimBLE host task touches the owner, subscription and wire token.
+// The I2S task can enqueue at most one 20 ms pair, never a backlog.
+std::uint16_t voice_handle, command_handle;
+bool subscribed[CONFIG_BT_NIMBLE_MAX_CONNECTIONS]{};
+std::uint16_t subscribers[CONFIG_BT_NIMBLE_MAX_CONNECTIONS]{};
+ai_keyboard::BleOwnerToken voice_owner;
+std::uint32_t token, serial;
+std::atomic<std::uint32_t> active_epoch{0}, renewed_ms{0};
+std::atomic<bool> pending{false};
+ble_npl_event voice_event{};
+std::uint32_t queued_epoch;
+babea::Packet packets[2];
+
+void cancel_voice(std::uint16_t conn) {
+  if (voice_owner.conn_handle == conn) active_epoch.store(0);
+  for (int i=0; i<CONFIG_BT_NIMBLE_MAX_CONNECTIONS; ++i)
+    if (subscribers[i] == conn) subscribed[i] = false;
+}
+
+bool secure_owner(std::uint16_t conn) {
+  ble_gap_conn_desc link{};
+  return !ble_gap_conn_find(conn, &link) && link.sec_state.encrypted &&
+         link.sec_state.bonded && ble_att_mtu(conn) >= 92;
+}
+
+void transmit_voice(ble_npl_event*) {
+  const auto conn = voice_owner.conn_handle;
+  if (queued_epoch == voice_epoch() && s_transport &&
+      s_transport->connection_identity() == voice_owner && secure_owner(conn)) {
+    for (auto& p : packets) {
+      for (int j=0; j<4; ++j) p[j] = token >> (8*j);
+      auto* buf = ble_hs_mbuf_from_flat(p.data(), p.size());
+      if (!buf || ble_gatts_notify_custom(conn, voice_handle, buf)) break;
+    }
+  } else if (queued_epoch == active_epoch.load()) {
+    active_epoch.store(0);
+  }
+  pending.store(false);
+}
+
+int voice_control(std::uint16_t conn, std::uint16_t attr,
+                  ble_gatt_access_ctxt* ctx, void*) {
+  std::uint8_t cmd[5]{};
+  if (attr == voice_handle || ctx->op != BLE_GATT_ACCESS_OP_WRITE_CHR ||
+      OS_MBUF_PKTLEN(ctx->om) != sizeof(cmd) ||
+      os_mbuf_copydata(ctx->om, 0, sizeof(cmd), cmd))
+    return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
+  if (!s_transport || !secure_owner(conn)) return BLE_ATT_ERR_INSUFFICIENT_AUTHEN;
+  const auto owner = s_transport->connection_identity();
+  if (!owner.valid() || owner.conn_handle != conn) return BLE_ATT_ERR_UNLIKELY;
+  bool enabled = false;
+  for (int i=0; i<CONFIG_BT_NIMBLE_MAX_CONNECTIONS; ++i)
+    enabled |= subscribed[i] && subscribers[i] == conn;
+  if (!enabled) return BLE_ATT_ERR_UNLIKELY;
+  std::uint32_t id = 0;
+  std::memcpy(&id, cmd+1, sizeof(id));
+  if (cmd[0] == 1 && id && !voice_epoch()) {
+    voice_owner = owner;
+    token = id;
+    renewed_ms.store(esp_timer_get_time()/1000);
+    if (++serial == 0) ++serial;
+    active_epoch.store(serial);
+    return 0;
+  }
+  if (!(voice_owner == owner) || token != id || !voice_epoch())
+    return BLE_ATT_ERR_UNLIKELY;
+  if (cmd[0] == 0) active_epoch.store(0);
+  else if (cmd[0] == 2) renewed_ms.store(esp_timer_get_time()/1000);
+  else return BLE_ATT_ERR_UNLIKELY;
+  return 0;
+}
+
+#define BV_UUID(n) BLE_UUID128_INIT(n,0x19,0xcf,0x97,0xa1,0xb0,0x60,0xa4,0x51,0x4f,0x96,0x09,0xe6,0xe7,0x57,0x66)
+const ble_uuid128_t voice_service = BV_UUID(1);
+const ble_uuid128_t voice_command = BV_UUID(2);
+const ble_uuid128_t voice_stream = BV_UUID(3);
+#undef BV_UUID
+const ble_gatt_chr_def voice_chars[] = {
+    {&voice_command.u, config_access_callback, nullptr, nullptr,
+     BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_ENC, 0, &command_handle, nullptr},
+    {&voice_stream.u, voice_control, nullptr, nullptr,
+     BLE_GATT_CHR_F_NOTIFY | BLE_GATT_CHR_F_NOTIFY_INDICATE_ENC, 0, &voice_handle, nullptr},
+    {},
+};
+
 const ble_gatt_svc_def kConfigServices[] = {
     {
         BLE_GATT_SVC_TYPE_PRIMARY,
@@ -595,6 +684,7 @@ const ble_gatt_svc_def kConfigServices[] = {
         nullptr,
         kConfigCharacteristics,
     },
+    {BLE_GATT_SVC_TYPE_PRIMARY, &voice_service.u, nullptr, voice_chars},
     {},
 };
 
@@ -708,6 +798,36 @@ void log_connection_desc(const char* phase, std::uint16_t conn_handle) {
 }
 
 }  // namespace
+
+std::uint32_t voice_epoch() {
+  const auto epoch = active_epoch.load();
+  const auto last = renewed_ms.load();
+  const auto now = static_cast<std::uint32_t>(esp_timer_get_time()/1000);
+  if (epoch && now - last >= 2500 && last == renewed_ms.load()) {
+    auto expected = epoch;
+    active_epoch.compare_exchange_strong(expected, 0);
+    return 0;
+  }
+  return epoch;
+}
+
+void queue_voice(std::uint32_t epoch, const std::int16_t* samples) {
+  static int index = 0;
+  static std::uint16_t seq = 0;
+  static std::uint32_t previous = 0;
+  if (previous != epoch) {
+    previous = epoch;
+    index = seq = 0;
+  }
+  if (pending.exchange(true)) {
+    seq += 2;
+    return;
+  }
+  queued_epoch = epoch;
+  packets[0] = babea::encode(samples, 0, seq++, index);
+  packets[1] = babea::encode(samples+160, 0, seq++, index);
+  ble_npl_eventq_put(nimble_port_get_dflt_eventq(), &voice_event);
+}
 
 esp_err_t BleHidTransport::begin() {
   if (initialized_) {
@@ -921,7 +1041,7 @@ bool BleHidTransport::management_owner_work_pending() const {
 }
 
 bool BleHidTransport::management_work_pending() const {
-  return management_callback_in_flight() ||
+  return management_callback_in_flight() || voice_epoch() || pending.load() ||
          management_quiesce_interrupted() ||
          config_transfer_pending(
              static_cast<std::uint64_t>(esp_timer_get_time())) ||
@@ -1949,6 +2069,17 @@ bool BleHidTransport::send_firmware_event_for_owner(
                static_cast<unsigned>(chunks));
       return send_fixed_text_command(event.value, expected_owner);
     }
+    case ai_keyboard::FirmwareEventKind::HostAction: {
+      std::array<std::uint8_t, ai_keyboard::kHostActionPayloadLen> report{};
+      if (!ai_keyboard::encode_host_action_v1(event.value, &report)) {
+        return false;
+      }
+      ESP_LOGI(kTag, "ACTION %s host_action", source);
+      return send_input_report(ai_keyboard::kHostActionReportId,
+                               report.data(), report.size(), "host action",
+                               ai_keyboard::HidReportClass::AppCommand,
+                               expected_owner);
+    }
     case ai_keyboard::FirmwareEventKind::AppCommand:
       ESP_LOGI(kTag, "ACTION %s app_command", source);
       return false;
@@ -2743,6 +2874,7 @@ int BleHidTransport::handle_gap_event(ble_gap_event* event) {
                event->connect.status,
                static_cast<unsigned>(event->connect.conn_handle));
       if (event->connect.status == 0) {
+        cancel_voice(event->connect.conn_handle);
         bool adapter_connected = false;
         ai_keyboard::BleOwnerToken adapter_owner{};
         std::uint32_t host_generation = 0;
@@ -2785,6 +2917,7 @@ int BleHidTransport::handle_gap_event(ble_gap_event* event) {
       return 0;
     }
     case BLE_GAP_EVENT_DISCONNECT: {
+      cancel_voice(event->disconnect.conn.conn_handle);
       ESP_LOGI(kTag,
                "GAP %s reason=%d conn_handle=%u",
                gap_event_name(event->type),
@@ -2934,6 +3067,20 @@ int BleHidTransport::handle_gap_event(ble_gap_event* event) {
                static_cast<unsigned>(event->passkey.conn_handle));
       return 0;
     case BLE_GAP_EVENT_SUBSCRIBE:
+      if (event->subscribe.attr_handle == voice_handle) {
+        const auto conn = event->subscribe.conn_handle;
+        cancel_voice(conn);
+        if (event->subscribe.cur_notify) {
+          for (int i=0; i<CONFIG_BT_NIMBLE_MAX_CONNECTIONS; ++i) {
+            if (!subscribed[i]) {
+              subscribed[i] = true;
+              subscribers[i] = conn;
+              break;
+            }
+          }
+        }
+        return 0;
+      }
       ESP_LOGI(kTag,
                "GAP %s conn_handle=%u attr_handle=%u reason=%u notify=%u->%u indicate=%u->%u",
                gap_event_name(event->type),
@@ -3017,6 +3164,8 @@ int BleHidTransport::handle_config_access(std::uint16_t conn_handle,
   }
 
   const int result = [&]() -> int {
+    if (attr_handle == command_handle && command_handle != 0)
+      return voice_control(conn_handle, attr_handle, ctxt, nullptr);
     if (ctxt->op == BLE_GATT_ACCESS_OP_READ_CHR) {
       std::array<char, ai_keyboard::kConfigStatusGattSafeLen> status{};
       std::size_t status_len = 0;
@@ -3172,6 +3321,7 @@ esp_err_t BleHidTransport::init_low_level() {
 }
 
 esp_err_t BleHidTransport::register_config_service() {
+  ble_npl_event_init(&voice_event, transmit_voice, nullptr);
   int rc = ble_gatts_count_cfg(kConfigServices);
   if (rc != 0) {
     ESP_LOGE(kTag, "ble_gatts_count_cfg config service failed: %d", rc);

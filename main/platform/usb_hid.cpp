@@ -1,11 +1,15 @@
 #include "platform/usb_hid.h"
+#include "platform/ble_voice.h"
 
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cmath>
 #include <utility>
 
 #include "driver/gpio.h"
+#include "driver/i2s_common.h"
+#include "driver/i2s_std.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -14,6 +18,7 @@
 #include "keyboard/config_receiver.h"
 #include "keyboard/fixed_text_protocol.h"
 #include "keyboard/hid_keycode.h"
+#include "keyboard/host_action_protocol.h"
 #include "keyboard/status_hid_protocol.h"
 #include "tinyusb.h"
 #include "tusb.h"
@@ -47,6 +52,9 @@ static_assert(kAppCommandKindFixedText ==
               ai_keyboard::kFixedTextAppCommandKind);
 static_assert(kAppCommandReportPayloadLen ==
               ai_keyboard::kFixedTextAppCommandPayloadLen);
+static_assert(kAppCommandReportPayloadLen ==
+              ai_keyboard::kHidReportMaxPayload);
+static_assert(kReportIdAppCommand == ai_keyboard::kHostActionReportId);
 static_assert(kAppCommandHeaderLen ==
               ai_keyboard::kFixedTextAppCommandHeaderLen);
 static_assert(kAppCommandChunkDataLen ==
@@ -54,8 +62,19 @@ static_assert(kAppCommandChunkDataLen ==
 constexpr std::uint16_t kUsbVid = 0x303A;
 constexpr std::uint16_t kUsbPid = 0x1006;
 constexpr std::uint16_t kUsbBcdDevice = 0x010A;
+constexpr std::uint32_t kUsbMicrophoneSampleRate = 16000;
+constexpr std::size_t kUsbMicrophoneFrameSamples = 320;
+constexpr std::uint32_t kUsbMicrophoneGenerationBase = 0x80000000U;
+constexpr i2s_port_t kUsbMicrophoneI2sController = I2S_NUM_0;
+constexpr std::uint8_t kUsbAudioEndpoint = 0x82;
+std::array<std::atomic<bool>, 2> s_usb_microphone_mute{};
+std::array<std::atomic<std::int16_t>, 2> s_usb_microphone_volume{};
+static_assert(CFG_TUD_AUDIO_FUNC_1_EP_IN_SZ_MAX >=
+              (kUsbMicrophoneSampleRate / 1000 + 1) * sizeof(std::int16_t));
 
-#define USB_HID_DESC_TOTAL_LEN (TUD_CONFIG_DESC_LEN + TUD_HID_DESC_LEN)
+#define USB_HID_AUDIO_DESC_TOTAL_LEN                                      \
+  (TUD_CONFIG_DESC_LEN + TUD_HID_DESC_LEN +                              \
+   8 + TUD_AUDIO10_MIC_ONE_CH_DESC_LEN(1))
 
 const std::uint8_t kHidReportDescriptor[] = {
     0x05, 0x01,        // Usage Page (Generic Desktop)
@@ -146,21 +165,31 @@ const std::uint8_t kHidReportDescriptor[] = {
 
 const std::uint8_t kHidConfigurationDescriptor[] = {
     TUD_CONFIG_DESCRIPTOR(1,
-                          1,
+                          3,
                           0,
-                          USB_HID_DESC_TOTAL_LEN,
+                          USB_HID_AUDIO_DESC_TOTAL_LEN,
                           TUSB_DESC_CONFIG_ATT_REMOTE_WAKEUP,
                           100),
     TUD_HID_DESCRIPTOR(0, 4, false, sizeof(kHidReportDescriptor), 0x81, 64, 10),
+    8, TUSB_DESC_INTERFACE_ASSOCIATION, 1, 2, TUSB_CLASS_AUDIO, 0, 0, 5,
+    TUD_AUDIO10_MIC_ONE_CH_DESCRIPTOR(1,
+                                      5,
+                                      2,
+                                      16,
+                                      kUsbAudioEndpoint,
+                                      CFG_TUD_AUDIO_FUNC_1_EP_IN_SZ_MAX,
+                                      kUsbMicrophoneSampleRate),
 };
+static_assert(sizeof(kHidConfigurationDescriptor) ==
+              USB_HID_AUDIO_DESC_TOTAL_LEN);
 
 const tusb_desc_device_t kDeviceDescriptor = {
     .bLength = sizeof(tusb_desc_device_t),
     .bDescriptorType = TUSB_DESC_DEVICE,
     .bcdUSB = 0x0200,
-    .bDeviceClass = 0x00,
-    .bDeviceSubClass = 0x00,
-    .bDeviceProtocol = 0x00,
+    .bDeviceClass = TUSB_CLASS_MISC,
+    .bDeviceSubClass = MISC_SUBCLASS_COMMON,
+    .bDeviceProtocol = MISC_PROTOCOL_IAD,
     .bMaxPacketSize0 = CFG_TUD_ENDPOINT0_SIZE,
     .idVendor = kUsbVid,
     .idProduct = kUsbPid,
@@ -178,6 +207,7 @@ const char* kStringDescriptor[] = {
     "EasyInput AI",
     ai_keyboard::kUsbSerialNumber,
     "EasyInput AI HID",
+    "EasyInput AI Microphone",
 };
 
 TickType_t delay_ticks(std::uint32_t ms) {
@@ -246,6 +276,27 @@ esp_err_t UsbHidTransport::begin() {
   initialized_ = true;
   s_active_transport = this;
 
+  if (audio_io_arbiter_ == nullptr) {
+    initialized_ = false;
+    s_active_transport = nullptr;
+    vSemaphoreDelete(lifetime_mutex_);
+    lifetime_mutex_ = nullptr;
+    return ESP_ERR_INVALID_STATE;
+  }
+
+  if (xTaskCreate(&UsbHidTransport::microphone_task_entry,
+                  "usb_mic",
+                  6144,
+                  this,
+                  tskIDLE_PRIORITY + 3,
+                  &microphone_task_) != pdPASS) {
+    initialized_ = false;
+    s_active_transport = nullptr;
+    vSemaphoreDelete(lifetime_mutex_);
+    lifetime_mutex_ = nullptr;
+    return ESP_ERR_NO_MEM;
+  }
+
   const tinyusb_config_t tusb_cfg = {
       .device_descriptor = &kDeviceDescriptor,
       .string_descriptor = kStringDescriptor,
@@ -272,6 +323,11 @@ esp_err_t UsbHidTransport::begin() {
     report_in_flight_.store(false, std::memory_order_release);
     vSemaphoreDelete(lifetime_mutex_);
     lifetime_mutex_ = nullptr;
+    microphone_requested_.store(false, std::memory_order_release);
+    if (microphone_task_ != nullptr) {
+      vTaskDelete(microphone_task_);
+      microphone_task_ = nullptr;
+    }
     return err;
   }
 
@@ -280,8 +336,208 @@ esp_err_t UsbHidTransport::begin() {
   // tud_mounted() sample here: every real mount callback is a new endpoint
   // lifetime, so racing a synthetic mount with that callback would count the
   // same enumeration twice and erase reports accepted between them.
-  ESP_LOGI(kTag, "TinyUSB HID keyboard initialized vid=0x%04X pid=0x%04X", kUsbVid, kUsbPid);
+  ESP_LOGI(kTag,
+           "TinyUSB HID + UAC1 microphone initialized vid=0x%04X pid=0x%04X rate=%luHz",
+           kUsbVid,
+           kUsbPid,
+           static_cast<unsigned long>(kUsbMicrophoneSampleRate));
   return ESP_OK;
+}
+
+void UsbHidTransport::set_audio_io_arbiter(
+    ai_keyboard::AudioIoArbiter* arbiter) {
+  audio_io_arbiter_ = arbiter;
+}
+
+bool UsbHidTransport::microphone_streaming() const {
+  return microphone_streaming_.load(std::memory_order_acquire);
+}
+
+void UsbHidTransport::on_audio_streaming_changed(bool enabled) {
+  microphone_epoch_.fetch_add(1);
+  microphone_requested_.store(enabled, std::memory_order_release);
+  if (microphone_task_ != nullptr) {
+    xTaskNotifyGive(microphone_task_);
+  }
+  notify_work_ready();
+}
+
+void UsbHidTransport::microphone_task_entry(void* context) {
+  static_cast<UsbHidTransport*>(context)->run_microphone_task();
+}
+
+esp_err_t UsbHidTransport::start_microphone_capture(
+    std::uint32_t generation) {
+  if (audio_io_arbiter_ == nullptr ||
+      !audio_io_arbiter_->microphone_hardware_ready(generation)) {
+    return ESP_ERR_INVALID_STATE;
+  }
+  if (microphone_rx_ != nullptr) {
+    return ESP_OK;
+  }
+
+  i2s_chan_config_t channel_config = I2S_CHANNEL_DEFAULT_CONFIG(
+      kUsbMicrophoneI2sController, I2S_ROLE_MASTER);
+  channel_config.dma_desc_num = 4;
+  channel_config.dma_frame_num = kUsbMicrophoneFrameSamples;
+  esp_err_t err =
+      i2s_new_channel(&channel_config, nullptr, &microphone_rx_);
+  if (err != ESP_OK) {
+    microphone_rx_ = nullptr;
+    return err;
+  }
+
+  i2s_std_config_t standard_config = {
+      .clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(kUsbMicrophoneSampleRate),
+      .slot_cfg = I2S_STD_MSB_SLOT_DEFAULT_CONFIG(
+          I2S_DATA_BIT_WIDTH_32BIT, I2S_SLOT_MODE_MONO),
+      .gpio_cfg = {
+          .mclk = I2S_GPIO_UNUSED,
+          .bclk = static_cast<gpio_num_t>(ai_keyboard::kMicI2sBclkPin),
+          .ws = static_cast<gpio_num_t>(ai_keyboard::kMicI2sWsPin),
+          .dout = I2S_GPIO_UNUSED,
+          .din = static_cast<gpio_num_t>(ai_keyboard::kMicI2sDataInPin),
+          .invert_flags = {
+              .mclk_inv = false,
+              .bclk_inv = false,
+              .ws_inv = false,
+          },
+      },
+  };
+  standard_config.slot_cfg.slot_mask = I2S_STD_SLOT_RIGHT;
+  err = i2s_channel_init_std_mode(microphone_rx_, &standard_config);
+  if (err == ESP_OK) {
+    err = i2s_channel_enable(microphone_rx_);
+  }
+  if (err != ESP_OK) {
+    i2s_del_channel(microphone_rx_);
+    microphone_rx_ = nullptr;
+    return err;
+  }
+
+  microphone_streaming_.store(true, std::memory_order_release);
+  ESP_LOGI(kTag, "Microphone capture started rate=16000Hz mono=1 bits=16");
+  return ESP_OK;
+}
+
+void UsbHidTransport::stop_microphone_capture(
+    std::uint32_t generation) {
+  microphone_streaming_.store(false, std::memory_order_release);
+  if (microphone_rx_ != nullptr) {
+    const esp_err_t disable_err = i2s_channel_disable(microphone_rx_);
+    if (disable_err != ESP_OK && disable_err != ESP_ERR_INVALID_STATE) {
+      ESP_LOGW(kTag,
+               "USB microphone disable failed: %s",
+               esp_err_to_name(disable_err));
+    }
+    const esp_err_t delete_err = i2s_del_channel(microphone_rx_);
+    if (delete_err != ESP_OK) {
+      ESP_LOGW(kTag,
+               "USB microphone release failed: %s",
+               esp_err_to_name(delete_err));
+    }
+    microphone_rx_ = nullptr;
+  }
+  if (audio_io_arbiter_ != nullptr && generation != 0) {
+    audio_io_arbiter_->finish_microphone(generation);
+  }
+  notify_work_ready();
+}
+
+void UsbHidTransport::run_microphone_task() {
+  std::array<std::int32_t, kUsbMicrophoneFrameSamples> raw_samples{};
+  std::array<std::int16_t, kUsbMicrophoneFrameSamples> pcm_samples{};
+  std::uint32_t next_generation = 1;
+
+  while (true) {
+    const bool requested =
+        microphone_requested_.load(std::memory_order_acquire) && mounted() && !tud_suspended();
+    const auto wireless = requested ? 0u : voice_epoch();
+    if (!requested && !wireless) {
+      if (microphone_generation_ != 0) {
+        stop_microphone_capture(microphone_generation_);
+        microphone_generation_ = 0;
+      }
+      ulTaskNotifyTake(pdTRUE, delay_ticks(100));
+      continue;
+    }
+
+    if (microphone_generation_ == 0) {
+      microphone_generation_ =
+          kUsbMicrophoneGenerationBase | next_generation++;
+      if (audio_io_arbiter_ == nullptr ||
+          !audio_io_arbiter_->request_microphone(microphone_generation_)) {
+        microphone_generation_ = 0;
+        ulTaskNotifyTake(pdTRUE, delay_ticks(20));
+        continue;
+      }
+      notify_work_ready();
+    }
+
+    if (!audio_io_arbiter_->microphone_hardware_ready(
+            microphone_generation_)) {
+      ulTaskNotifyTake(pdTRUE, delay_ticks(10));
+      continue;
+    }
+
+    if (microphone_rx_ == nullptr) {
+      const esp_err_t start_err =
+          start_microphone_capture(microphone_generation_);
+      if (start_err != ESP_OK) {
+        ESP_LOGW(kTag,
+                 "USB microphone capture start failed: %s",
+                 esp_err_to_name(start_err));
+        stop_microphone_capture(microphone_generation_);
+        microphone_generation_ = 0;
+        ulTaskNotifyTake(pdTRUE, delay_ticks(100));
+        continue;
+      }
+    }
+
+    const auto read_epoch = microphone_epoch_.load();
+    std::size_t bytes_read = 0;
+    const esp_err_t read_err = i2s_channel_read(
+        microphone_rx_,
+        raw_samples.data(),
+        raw_samples.size() * sizeof(raw_samples[0]),
+        &bytes_read,
+        80);  // I2S timeout is in milliseconds.
+    if (read_err != ESP_OK) {
+      if (read_err != ESP_ERR_TIMEOUT) {
+        ESP_LOGW(kTag,
+                 "USB microphone read failed: %s",
+                 esp_err_to_name(read_err));
+      }
+      continue;
+    }
+
+    const std::size_t sample_count = std::min(
+        raw_samples.size(), bytes_read / sizeof(raw_samples[0]));
+    if (wireless) {
+      static_assert(kUsbMicrophoneFrameSamples == 320);
+      if (sample_count == 320 && read_epoch == microphone_epoch_.load() &&
+          voice_epoch() == wireless) {
+        for (std::size_t i=0; i<sample_count; ++i)
+          pcm_samples[i] = static_cast<std::int16_t>(raw_samples[i] >> 16);
+        queue_voice(wireless, pcm_samples.data());
+      }
+      continue;
+    }
+    if (read_epoch != microphone_epoch_.load() ||
+        !microphone_requested_.load() || !mounted() || tud_suspended()) {
+      continue;
+    }
+    const int db256 = s_usb_microphone_volume[0].load() + s_usb_microphone_volume[1].load();
+    const float gain = (s_usb_microphone_mute[0] || s_usb_microphone_mute[1])
+        ? 0.f : std::pow(10.f, db256 / 5120.f);
+    for (std::size_t index = 0; index < sample_count; ++index) {
+      pcm_samples[index] = static_cast<std::int16_t>(std::clamp(
+          (raw_samples[index] >> 16) * gain, -32768.f, 32767.f));
+    }
+    if (sample_count && read_epoch == microphone_epoch_.load() && microphone_requested_.load()) {
+      tud_audio_write(pcm_samples.data(), sample_count * sizeof(std::int16_t));
+    }
+  }
 }
 
 bool UsbHidTransport::mounted() const {
@@ -414,6 +670,7 @@ void UsbHidTransport::on_tinyusb_unmount() {
   }
   xSemaphoreGive(lifetime_mutex_);
   if (lifetime_changed) {
+    on_audio_streaming_changed(false);
     notify_work_ready();
   }
 }
@@ -454,6 +711,7 @@ void UsbHidTransport::observe_physical_presence(bool present) {
   notify_work_ready();
 
   if (invalidated) {
+    on_audio_streaming_changed(false);
     ESP_LOGI(kTag,
              "USB endpoint invalidated by physical VBUS loss epoch=%lu",
              static_cast<unsigned long>(epoch));
@@ -1439,6 +1697,9 @@ bool UsbHidTransport::send_firmware_event_for_epoch(
         return type_text(event.value, expected_epoch);
       }
       return send_fixed_text_command(event.value, expected_epoch);
+    case ai_keyboard::FirmwareEventKind::HostAction:
+      ESP_LOGI(kTag, "ACTION %s host_action", source);
+      return send_host_action_command(event.value, expected_epoch);
     case ai_keyboard::FirmwareEventKind::AppCommand:
       return false;
   }
@@ -1619,6 +1880,26 @@ bool UsbHidTransport::send_app_command_report(std::uint8_t command_kind,
   return true;
 }
 
+bool UsbHidTransport::send_host_action_command(
+    const std::string& value,
+    std::uint32_t expected_epoch) {
+  std::array<std::uint8_t, ai_keyboard::kHostActionPayloadLen> report{};
+  if (!ai_keyboard::encode_host_action_v1(value, &report)) {
+    return false;
+  }
+  apply_pending_lifetime_reset();
+  if (!lock_current_epoch(expected_epoch)) {
+    return false;
+  }
+  const bool queued =
+      push_app_command_payload_locked(report, 2, expected_epoch);
+  unlock_lifetime();
+  if (queued) {
+    poll_pending_reports();
+  }
+  return queued;
+}
+
 bool UsbHidTransport::queue_app_command_report(
     std::uint8_t command_kind,
     std::uint8_t chunk_index,
@@ -1667,6 +1948,14 @@ bool UsbHidTransport::push_app_command_report_locked(
   if (len > 0 && data != nullptr) {
     std::copy_n(data, len, report.data() + kAppCommandHeaderLen);
   }
+  return push_app_command_payload_locked(
+      report, reserved_free_slots, expected_epoch);
+}
+
+bool UsbHidTransport::push_app_command_payload_locked(
+    const std::array<std::uint8_t, ai_keyboard::kHidReportMaxPayload>& report,
+    std::size_t reserved_free_slots,
+    std::uint32_t expected_epoch) {
   const auto now_ms =
       static_cast<std::uint32_t>(esp_timer_get_time() / 1000ULL);
   const bool queued = pending_app_command_reports_.push(
@@ -1681,7 +1970,7 @@ bool UsbHidTransport::push_app_command_report_locked(
   if (!queued) {
     ESP_LOGD(kTag,
              "USB APP_COMMAND queue full kind=%u depth=%u",
-             static_cast<unsigned>(command_kind),
+             static_cast<unsigned>(report[0]),
              static_cast<unsigned>(pending_app_command_reports_.size()));
     return false;
   }
@@ -1806,6 +2095,7 @@ void UsbHidTransport::reset_speaker_assets_response() {
 
 extern "C" void tud_mount_cb(void) {
   if (easy_input::s_active_transport != nullptr) {
+    easy_input::s_active_transport->on_audio_streaming_changed(false);
     easy_input::s_active_transport->on_tinyusb_mount();
   }
 }
@@ -1820,6 +2110,125 @@ extern "C" void tud_resume_cb(void) {
   if (easy_input::s_active_transport != nullptr) {
     easy_input::s_active_transport->on_tinyusb_resume();
   }
+}
+
+extern "C" bool tud_audio_set_itf_cb(
+    uint8_t rhport,
+    tusb_control_request_t const* request) {
+  (void)rhport;
+  if (easy_input::s_active_transport != nullptr) {
+    if (request->wIndex != 2 || request->wValue > 1) return false;
+    easy_input::s_active_transport->on_audio_streaming_changed(request->wValue == 1);
+  }
+  return true;
+}
+
+extern "C" bool tud_audio_set_itf_close_ep_cb(
+    uint8_t rhport,
+    tusb_control_request_t const* request) {
+  (void)rhport;
+  (void)request;
+  if (easy_input::s_active_transport != nullptr) {
+    easy_input::s_active_transport->on_audio_streaming_changed(false);
+  }
+  return true;
+}
+
+extern "C" bool tud_audio_set_req_ep_cb(
+    uint8_t rhport,
+    tusb_control_request_t const* request,
+    uint8_t* buffer) {
+  (void)rhport;
+  if (TU_U16_HIGH(request->wValue) != AUDIO10_EP_CTRL_SAMPLING_FREQ ||
+      request->bRequest != AUDIO10_CS_REQ_SET_CUR ||
+      request->wLength != 3) {
+    return false;
+  }
+  const std::uint32_t rate = static_cast<std::uint32_t>(buffer[0]) |
+                             (static_cast<std::uint32_t>(buffer[1]) << 8U) |
+                             (static_cast<std::uint32_t>(buffer[2]) << 16U);
+  return rate == easy_input::kUsbMicrophoneSampleRate;
+}
+
+extern "C" bool tud_audio_get_req_ep_cb(
+    uint8_t rhport,
+    tusb_control_request_t const* request) {
+  if (TU_U16_HIGH(request->wValue) != AUDIO10_EP_CTRL_SAMPLING_FREQ ||
+      request->bRequest != AUDIO10_CS_REQ_GET_CUR) {
+    return false;
+  }
+  static std::array<std::uint8_t, 3> rate{{
+      static_cast<std::uint8_t>(easy_input::kUsbMicrophoneSampleRate),
+      static_cast<std::uint8_t>(easy_input::kUsbMicrophoneSampleRate >> 8U),
+      static_cast<std::uint8_t>(easy_input::kUsbMicrophoneSampleRate >> 16U),
+  }};
+  return tud_audio_buffer_and_schedule_control_xfer(
+      rhport, request, rate.data(), rate.size());
+}
+
+extern "C" bool tud_audio_set_req_entity_cb(
+    uint8_t rhport,
+    tusb_control_request_t const* request,
+    uint8_t* buffer) {
+  (void)rhport;
+  const std::uint8_t entity = TU_U16_HIGH(request->wIndex);
+  const std::uint8_t selector = TU_U16_HIGH(request->wValue);
+  const std::uint8_t channel = TU_U16_LOW(request->wValue);
+  if (entity != 0x02 || channel >= easy_input::s_usb_microphone_mute.size() ||
+      request->bRequest != AUDIO10_CS_REQ_SET_CUR) {
+    return false;
+  }
+  if (selector == AUDIO10_FU_CTRL_MUTE && request->wLength == 1) {
+    easy_input::s_usb_microphone_mute[channel] = buffer[0] != 0;
+    return true;
+  }
+  if (selector == AUDIO10_FU_CTRL_VOLUME && request->wLength == 2) {
+    const auto volume = static_cast<std::int16_t>(tu_unaligned_read16(buffer));
+    if (volume < -90 * 256 || volume > 30 * 256) return false;
+    easy_input::s_usb_microphone_volume[channel] = volume;
+    return true;
+  }
+  return false;
+}
+
+extern "C" bool tud_audio_get_req_entity_cb(
+    uint8_t rhport,
+    tusb_control_request_t const* request) {
+  const std::uint8_t entity = TU_U16_HIGH(request->wIndex);
+  const std::uint8_t selector = TU_U16_HIGH(request->wValue);
+  const std::uint8_t channel = TU_U16_LOW(request->wValue);
+  if (entity != 0x02 || channel >= easy_input::s_usb_microphone_mute.size()) {
+    return false;
+  }
+  if (selector == AUDIO10_FU_CTRL_MUTE &&
+      request->bRequest == AUDIO10_CS_REQ_GET_CUR) {
+    static std::uint8_t muted = 0;
+    muted = easy_input::s_usb_microphone_mute[channel] ? 1 : 0;
+    return tud_audio_buffer_and_schedule_control_xfer(
+        rhport, request, &muted, sizeof(muted));
+  }
+  if (selector != AUDIO10_FU_CTRL_VOLUME) {
+    return false;
+  }
+  static std::int16_t value = 0;
+  switch (request->bRequest) {
+    case AUDIO10_CS_REQ_GET_CUR:
+      value = easy_input::s_usb_microphone_volume[channel];
+      break;
+    case AUDIO10_CS_REQ_GET_MIN:
+      value = static_cast<std::int16_t>(-90 * 256);
+      break;
+    case AUDIO10_CS_REQ_GET_MAX:
+      value = static_cast<std::int16_t>(30 * 256);
+      break;
+    case AUDIO10_CS_REQ_GET_RES:
+      value = static_cast<std::int16_t>(1 * 256);
+      break;
+    default:
+      return false;
+  }
+  return tud_audio_buffer_and_schedule_control_xfer(
+      rhport, request, &value, sizeof(value));
 }
 
 extern "C" void tud_hid_report_complete_cb(uint8_t instance,

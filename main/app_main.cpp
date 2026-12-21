@@ -1034,6 +1034,9 @@ void handle_ptt_keyboard_audio(AppContext* app,
   if (trigger == PttAudioTrigger::None) {
     return;
   }
+  if (app->usb.microphone_streaming()) {
+    return;
+  }
 
   ESP_LOGD(kTag,
            "audio ptt event forwarded source=%s phase=%s trigger=%s capture=%s",
@@ -1390,6 +1393,9 @@ void dispatch_firmware_event(AppContext* app,
       break;
     case ai_keyboard::FirmwareEventKind::FixedText:
       kind = "text";
+      break;
+    case ai_keyboard::FirmwareEventKind::HostAction:
+      kind = "host_action";
       break;
     case ai_keyboard::FirmwareEventKind::AppCommand:
       kind = "app";
@@ -3602,6 +3608,7 @@ extern "C" void app_main(void) {
   app.ble.set_work_ready_callback(signal_async_work, &app);
   ESP_ERROR_CHECK(app.ble.begin());
   app.usb.set_work_ready_callback(signal_async_work, &app);
+  app.usb.set_audio_io_arbiter(&app.audio_io_arbiter);
   if constexpr (ai_keyboard::kExternalPowerSensePin >= 0) {
     app.usb_physical_presence.reset(
         usb_vbus_status_present(), millis());

@@ -1,0 +1,251 @@
+"""Per-session audio. Never selects a system default or plays to a speaker."""
+from contextlib import ExitStack, contextmanager
+from queue import Queue, Full, Empty
+import threading
+import ctypes
+import time
+import wireless
+from collections import deque
+import numpy as np
+import sounddevice as sd
+from aec_audio_processing import AudioProcessor
+from recognizer import RATE
+
+FRAME = RATE // 100
+LEVELS = ("关闭", "轻度", "标准", "强力")
+
+
+def wasapi_devices():
+    return [(i, d) for i, d in enumerate(sd.query_devices())
+            if sd.query_hostapis(d["hostapi"])["name"] == "Windows WASAPI"]
+
+
+def select_device(devices, name, output=False):
+    if output and not name.lower().startswith("cable input (vb-audio"):
+        raise ValueError("只允许输出到 VB-CABLE")
+    field = "max_output_channels" if output else "max_input_channels"
+    matches = [i for i, d in devices if d[field] and d["name"] == name]
+    if len(matches) != 1:
+        raise ValueError("设备未连接或名称重复，请重新选择")
+    return matches[0]
+
+
+def pcm(data):
+    return np.rint(np.clip(data * 32768., -32768, 32767)).astype("<i2").tobytes()
+
+
+class InputBuffer:
+    """Keep valid WASAPI samples after an isolated input overflow."""
+    def __init__(self, fifo):
+        self.fifo = fifo
+        self.failed = threading.Event()
+        self.glitches = 0
+
+    def read(self, data, n, timing, status):
+        self.glitches = self.glitches + 1 if status or n != FRAME else 0
+        if self.glitches >= 10:
+            self.failed.set()
+            return
+        if n != FRAME or not len(data):
+            return
+        try:
+            self.fifo.put_nowait(data[:,0].copy())
+        except Full:
+            self.failed.set()
+
+
+class Enhance:
+    def __init__(self, level, agc, echo, delay):
+        self.echo = echo
+        self.delay = min(500, max(0, int(delay)))
+        self.ap = None
+        if level or agc or echo:
+            self.ap = AudioProcessor(enable_aec=echo, enable_ns=bool(level),
+                                     ns_level=level, enable_agc=agc, agc_mode=2,
+                                     enable_vad=False)
+            self.ap.set_stream_format(RATE, 1)
+            if echo:
+                self.ap.set_reverse_stream_format(RATE, 1)
+
+    def process(self, data, reference=None):
+        if len(data) != FRAME:
+            raise ValueError("Expected a 10 ms block")
+        if self.ap is None:
+            return data
+        if self.echo:
+            self.ap.process_reverse_stream(reference if reference is not None else bytes(FRAME*2))
+            self.ap.set_stream_delay(self.delay)
+        result = self.ap.process_stream(pcm(data))
+        return np.frombuffer(result, "<i2").astype(np.float32) / 32768.
+
+
+@contextmanager
+def reference_stream():
+    import pyaudiowpatch as pa
+    refs = Queue(8)
+    with pa.PyAudio() as api:
+        dev = api.get_default_wasapi_loopback()
+        if "cable input" in dev["name"].lower():
+            raise ValueError("不能将虚拟通道用作回声参考")
+        rate, channels = int(dev["defaultSampleRate"]), dev["maxInputChannels"]
+        if rate % 100 or rate < RATE or channels < 1:
+            raise ValueError("不支持此输出格式")
+        count = rate // 100
+        positions = np.arange(FRAME) * rate / RATE
+        indices = np.arange(count)
+
+        def receive(raw, n, timing, status):
+            if n == count:
+                mono = np.frombuffer(raw, "<i2").reshape(-1,channels).mean(axis=1)
+                block = np.interp(positions, indices, mono).astype("<i2").tobytes()
+                if refs.full():
+                    try: refs.get_nowait()
+                    except Empty: pass
+                refs.put_nowait(block)
+            return None, pa.paContinue
+
+        source = api.open(input=True, input_device_index=dev["index"], rate=rate,
+                          channels=channels, format=pa.paInt16, frames_per_buffer=count,
+                          stream_callback=receive)
+        try:
+            yield refs
+        finally:
+            source.close()
+
+
+class Playout:
+    """Bound latency and prime the output before playing each burst."""
+    def __init__(self):
+        self.blocks = deque(maxlen=16)
+        self.ready = False
+        self.active = threading.Event()
+
+    def render(self, dest, n, timing, status):
+        dest.fill(0)
+        if n != FRAME or not self.blocks:
+            self.ready = False
+            return
+        if not self.ready and len(self.blocks) < 6:
+            return
+        self.ready = True
+        dest[:,0] = self.blocks.popleft()
+        self.active.set()
+
+
+@contextmanager
+def audio_apartment():
+    # WASAPI needs COM on the worker that opens and closes its streams.
+    ole = ctypes.WinDLL("ole32")
+    hr = ole.CoInitializeEx(None, 0)
+    if hr == -2147417850:  # RPC_E_CHANGED_MODE: already initialized as STA.
+        yield
+        return
+    if hr not in (0, 1):
+        raise wireless.AudioError("无法初始化 Windows 音频线程")
+    try:
+        yield
+    finally:
+        ole.CoUninitialize()
+
+
+def capture(name, stop, options, meter, meeting=False, on_air=None):
+    with audio_apartment():
+        try:
+            yield from _capture(name, stop, options, meter, meeting, on_air)
+        except sd.PortAudioError as exc:
+            raise wireless.AudioError("音频流启动或传输失败，请检查所选麦克风和虚拟声卡") from exc
+
+
+def _capture(name, stop, options, meter, meeting, on_air):
+    devices = wasapi_devices()
+    ble = name == wireless.SOURCE
+    try:
+        mic = None if ble else select_device(devices, name)
+    except ValueError as exc:
+        raise wireless.AudioError("所选麦克风未连接或重名，请重新查找麦克风") from exc
+    try:
+        processor = Enhance(options["ns"], options["agc"], options["echo"], options["delay"])
+    except Exception as exc:
+        raise wireless.AudioError("降噪或增益初始化失败，请检查音频增强设置") from exc
+    fifo = Queue(60)
+    incoming = InputBuffer(fifo)
+    shared = sd.WasapiSettings(auto_convert=True)
+    with ExitStack() as stack:
+        dest = None
+        if meeting:
+            idx = select_device(devices, options["cable"], True)
+            playout = Playout()
+            dest = stack.enter_context(sd.OutputStream(device=idx, channels=1, samplerate=RATE,
+                blocksize=FRAME, dtype="float32", extra_settings=shared, callback=playout.render))
+        refs = stack.enter_context(reference_stream()) if options["echo"] else None
+
+        errors = []
+        if ble:
+            errors = stack.enter_context(wireless.stream(fifo))
+        else:
+            stack.enter_context(sd.InputStream(device=mic, channels=1, samplerate=RATE,
+                blocksize=FRAME, dtype="float32", callback=incoming.read, extra_settings=shared))
+        batch = []
+        deadline = time.monotonic() + (20 if ble else 2)
+        while not stop.is_set():
+            if errors: raise errors[0]
+            if incoming.failed.is_set():
+                raise wireless.AudioError("麦克风连续丢帧或缓存已满，收音已停止")
+            try: block = fifo.get(timeout=.1)
+            except Empty:
+                if time.monotonic() > deadline:
+                    raise wireless.AudioError("输入设备没有返回声音") from None
+                continue
+            deadline = time.monotonic() + 2
+            try: ref = refs.get_nowait() if refs is not None else None
+            except Empty: ref = None
+            try:
+                out = processor.process(block, ref)
+            except Exception as exc:
+                raise wireless.AudioError("音频增强处理失败，可关闭降噪、增益和回声消除后重试") from exc
+            if dest is not None:
+                if not dest.active:
+                    raise wireless.AudioError("虚拟声卡输出中断，转发已停止")
+                playout.blocks.append(out)
+                if on_air and playout.active.is_set():
+                    on_air()
+                    on_air = None
+            batch.append(out)
+            if len(batch) == 10:
+                samples = np.concatenate(batch)
+                meter(float(np.max(np.abs(samples))))
+                yield samples
+                batch.clear()
+        if batch:
+            yield np.concatenate(batch)
+
+
+def buffered_capture(name, stop, options, meter):
+    # Keep loopback and microphone aligned while the ASR model is busy.
+    fifo = Queue(150)
+    done = threading.Event()
+    errors = []
+
+    def produce():
+        try:
+            for chunk in capture(name, stop, options, meter):
+                fifo.put(chunk, timeout=1)
+        except Full:
+            errors.append(wireless.AudioError("本地识别积压，已停止收音"))
+        except wireless.AudioError as exc:
+            errors.append(exc)
+        except Exception:
+            errors.append(wireless.AudioError("麦克风采集异常，请检查输入设备和回声参考"))
+        finally:
+            done.set()
+
+    worker = threading.Thread(target=produce, daemon=True)
+    worker.start()
+    try:
+        while not done.is_set() or not fifo.empty():
+            try: yield fifo.get(timeout=.1)
+            except Empty: continue
+        if errors: raise errors[0]
+    finally:
+        stop.set()
+        worker.join(timeout=3)

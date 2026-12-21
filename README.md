@@ -1,5 +1,7 @@
 # EasyInput Maker
 
+> BabeaT Studio 研发交接见 [HANDOFF.md](HANDOFF.md)，Windows 客户端及安装步骤见 [desktop/README.md](desktop/README.md)。本分支为实验开发快照，原文的公共基线状态不代表本分支全部功能已经验收。
+
 ![EasyInput Maker：8 个按键与编码器连接 ESP32-S3、USB/BLE、灯光和音频能力的社区固件](assets/readme/hero.svg)
 
 **从一份完整功能基线开始，让 AI 帮你增加下一项硬件能力。**

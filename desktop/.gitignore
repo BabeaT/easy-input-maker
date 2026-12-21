@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+*.exe
+*.lnk
+*.wav
+*.onnx
+*.bin
+*.partial
+*.manifest.json
+settings.json
+.env*
+models/
+backups/
+drivers/
+*.tar.bz2

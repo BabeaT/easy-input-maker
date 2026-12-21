@@ -45,16 +45,8 @@ void set_error(esp_err_t* out_err, esp_err_t err) {
 }  // namespace
 
 esp_err_t initialize_nvs_storage() {
-  esp_err_t err = nvs_flash_init();
-  if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
-    ESP_LOGW(kTag, "NVS init returned %s, erasing and retrying", esp_err_to_name(err));
-    const esp_err_t erase_err = nvs_flash_erase();
-    if (erase_err != ESP_OK) {
-      ESP_LOGE(kTag, "NVS erase failed: %s", esp_err_to_name(erase_err));
-      return erase_err;
-    }
-    err = nvs_flash_init();
-  }
+  // An incompatible product NVS must survive a failed Maker boot.
+  const esp_err_t err = nvs_flash_init();
   if (err != ESP_OK) {
     ESP_LOGE(kTag, "NVS init failed: %s", esp_err_to_name(err));
   }

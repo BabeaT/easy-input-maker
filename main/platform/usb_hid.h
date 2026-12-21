@@ -7,9 +7,12 @@
 #include <string>
 
 #include "esp_err.h"
+#include "driver/i2s_types.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/portmacro.h"
 #include "freertos/semphr.h"
+#include "freertos/task.h"
+#include "keyboard/audio_io_arbiter.h"
 #include "keyboard/agent_status.h"
 #include "keyboard/awake_wait_planner.h"
 #include "keyboard/config_receiver.h"
@@ -38,8 +41,10 @@ class UsbHidTransport {
       std::uint32_t runtime_reply_sequence);
 
   esp_err_t begin();
+  void set_audio_io_arbiter(ai_keyboard::AudioIoArbiter* arbiter);
   bool mounted() const;
   bool ready() const;
+  bool microphone_streaming() const;
   std::uint32_t connection_epoch() const;
 
   // TinyUSB lifecycle callbacks. They only advance the monotonic endpoint
@@ -52,6 +57,7 @@ class UsbHidTransport {
   // the single firmware owner. They never drain platform queues themselves.
   void on_hid_report_complete();
   void on_hid_report_failed();
+  void on_audio_streaming_changed(bool enabled);
   // Applies the debounced board VBUS truth source. Physical loss revokes the
   // stale TinyUSB lifetime immediately; recovery still requires a real mount.
   void observe_physical_presence(bool present);
@@ -191,12 +197,18 @@ class UsbHidTransport {
                                       std::size_t len,
                                       std::size_t reserved_free_slots,
                                       std::uint32_t expected_epoch);
+  bool push_app_command_payload_locked(
+      const std::array<std::uint8_t, ai_keyboard::kHidReportMaxPayload>& report,
+      std::size_t reserved_free_slots,
+      std::uint32_t expected_epoch);
   bool send_app_command_report(std::uint8_t command_kind,
                                std::uint8_t chunk_index,
                                std::uint8_t total_chunks,
                                const std::uint8_t* data,
                                std::size_t len,
                                std::uint32_t expected_epoch);
+  bool send_host_action_command(const std::string& value,
+                                std::uint32_t expected_epoch);
   bool send_fixed_text_command(const std::string& text,
                                std::uint32_t expected_epoch);
   bool send_hotkey_app_command(const std::string& hotkey,
@@ -205,6 +217,10 @@ class UsbHidTransport {
   void reset_status_response();
   void reset_speaker_assets_response();
   void notify_work_ready() const;
+  static void microphone_task_entry(void* context);
+  void run_microphone_task();
+  esp_err_t start_microphone_capture(std::uint32_t generation);
+  void stop_microphone_capture(std::uint32_t generation);
 
   struct PendingSpeakerAssetsResponse {
     std::array<std::uint8_t, 63> frame{};
@@ -257,6 +273,13 @@ class UsbHidTransport {
   ai_keyboard::UsbEndpointLifetime endpoint_lifetime_;
   bool lifetime_reset_pending_ = false;
   std::atomic<bool> report_in_flight_{false};
+  std::atomic<bool> microphone_requested_{false};
+  std::atomic<std::uint32_t> microphone_epoch_{0};
+  std::atomic<bool> microphone_streaming_{false};
+  ai_keyboard::AudioIoArbiter* audio_io_arbiter_ = nullptr;
+  TaskHandle_t microphone_task_ = nullptr;
+  i2s_chan_handle_t microphone_rx_ = nullptr;
+  std::uint32_t microphone_generation_ = 0;
   std::uint32_t status_response_epoch_ = 0;
   bool initialized_ = false;
 };

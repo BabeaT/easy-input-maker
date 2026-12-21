@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "keyboard/fixed_text_protocol.h"
+#include "keyboard/host_action_protocol.h"
 
 namespace ai_keyboard {
 namespace {
@@ -542,6 +543,14 @@ std::optional<ActionKind> named_action_kind(const std::string& action) {
 
 ConfigParseStatus parse_action(std::string_view value, Action* action) {
   if (const auto named = string_value(value); named.has_value()) {
+    if (named->rfind(kHostActionPrefix, 0) == 0) {
+      if (!is_canonical_host_action(*named)) {
+        return ConfigParseStatus::UnknownAction;
+      }
+      *action = {ActionKind::HostAction, ""};
+      action->host_action = *named;
+      return ConfigParseStatus::Ok;
+    }
     const auto kind = named_action_kind(*named);
     if (!kind.has_value()) {
       return ConfigParseStatus::UnknownAction;
@@ -555,6 +564,14 @@ ConfigParseStatus parse_action(std::string_view value, Action* action) {
     const auto hotkey = string_value(*hotkey_value);
     if (!hotkey.has_value() || hotkey->empty()) {
       return ConfigParseStatus::UnknownAction;
+    }
+    if (hotkey->rfind(kHostActionPrefix, 0) == 0) {
+      if (!is_canonical_host_action(*hotkey)) {
+        return ConfigParseStatus::UnknownAction;
+      }
+      *action = {ActionKind::HostAction, ""};
+      action->host_action = *hotkey;
+      return ConfigParseStatus::Ok;
     }
     *action = {ActionKind::Hotkey, *hotkey};
     return ConfigParseStatus::Ok;

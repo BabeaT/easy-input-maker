@@ -1,8 +1,11 @@
+#include <array>
 #include <cassert>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "keyboard/config_payload.h"
+#include "keyboard/config_state.h"
 #include "keyboard/fixed_text_protocol.h"
 
 using ai_keyboard::ActionKind;
@@ -40,14 +43,14 @@ std::string payload_with_fixed_text(const std::string& text) {
   })";
 }
 
-std::string payload_with_string_action(const std::string& action) {
+std::string payload_with_action_json(const std::string& action_json) {
   return std::string(R"({
     "schema":"ai_keyboard.v1",
     "audio_enabled":false,
     "profiles":[{
       "id":"default",
       "keys":{
-        "KEY1":{"press":")") + action + R"("},
+        "KEY1":{"press":)") + action_json + R"(},
         "KEY2":{"press":"disabled"},
         "KEY3":{"press":"disabled"},
         "KEY4":{"press":"disabled"},
@@ -63,6 +66,25 @@ std::string payload_with_string_action(const std::string& action) {
       }
     }]
   })";
+}
+
+std::string payload_with_string_action(const std::string& action) {
+  return payload_with_action_json("\"" + action + "\"");
+}
+
+std::string payload_with_key_actions(
+    const std::array<std::string, 8>& action_json) {
+  std::string json =
+      R"({"schema":"ai_keyboard.v1","profiles":[{"id":"default","keys":{)";
+  for (std::size_t index = 0; index < action_json.size(); ++index) {
+    if (index != 0) {
+      json += ',';
+    }
+    json += "\"KEY" + std::to_string(index + 1) + "\":{\"press\":" +
+            action_json[index] + "}";
+  }
+  json += R"(},"encoder":{"left":"disabled","right":"disabled","press":"disabled"}}]})";
+  return json;
 }
 
 std::string payload_with_encoder_press(const std::string& action,
@@ -500,6 +522,149 @@ void rejects_unknown_named_action() {
   assert(result.status == ConfigParseStatus::UnknownAction);
 }
 
+void accepts_host_action_and_keeps_the_complete_config_value() {
+  const std::string value =
+      "host_action:00000000-0000-0000-0000-000000000000";
+  const auto json = payload_with_string_action(value);
+  ai_keyboard::ConfigState state;
+
+  assert(state.apply_json(json) == ConfigParseStatus::Ok);
+  assert(state.keymap().action_for(InputId::Key1).kind == ActionKind::HostAction);
+  assert(state.keymap().action_for(InputId::Key1).host_action == value);
+  assert(state.last_applied_json() == json);
+
+  const auto object = ai_keyboard::parse_config_payload(
+      payload_with_action_json(std::string(R"({"hotkey":")") +
+                               value + R"("})"));
+  assert(object.status == ConfigParseStatus::Ok);
+  assert(object.config.keymap.action_for(InputId::Key1).kind ==
+         ActionKind::HostAction);
+  assert(object.config.keymap.action_for(InputId::Key1).host_action == value);
+}
+
+void rejects_noncanonical_host_action_without_changing_state() {
+  const std::string valid =
+      "host_action:12345678-1234-1234-1234-123456789abc";
+  ai_keyboard::ConfigState state;
+  const auto initial_json = payload_with_string_action(valid);
+  assert(state.apply_json(initial_json) == ConfigParseStatus::Ok);
+
+  const std::vector<std::string> invalid{
+      "host_action:12345678-1234-1234-1234-123456789abC",
+      "host_action:12345678-1234-1234-1234-123456789ab",
+      "host_action:12345678-1234-1234-1234-123456789abcd",
+      "host_action:123456781-234-1234-1234-123456789abc",
+      "host_action:12345678-1234-1234-1234-123456789abg",
+  };
+  for (const auto& value : invalid) {
+    const auto json = payload_with_string_action(value);
+    assert(state.apply_json(json) == ConfigParseStatus::UnknownAction);
+    assert(state.keymap().action_for(InputId::Key1).host_action == valid);
+    assert(state.last_applied_json() == initial_json);
+
+    const auto object = ai_keyboard::parse_config_payload(
+        payload_with_action_json(std::string(R"({"hotkey":")") +
+                                 value + R"("})"));
+    assert(object.status == ConfigParseStatus::UnknownAction);
+  }
+}
+
+void all_eight_keys_use_the_same_host_action_config_and_event_path() {
+  for (std::size_t selected = 0; selected < 8; ++selected) {
+    std::array<std::string, 8> actions{};
+    actions.fill("\"disabled\"");
+    std::string uuid = "12345678-1234-1234-1234-123456789ab0";
+    uuid.back() = static_cast<char>('0' + selected);
+    const std::string value = "host_action:" + uuid;
+    actions[selected] = selected % 2 == 0
+                            ? "\"" + value + "\""
+                            : "{\"hotkey\":\"" + value + "\"}";
+    const auto json = payload_with_key_actions(actions);
+    ai_keyboard::ConfigState state;
+
+    assert(state.apply_json(json) == ConfigParseStatus::Ok);
+    assert(state.last_applied_json() == json);
+    for (std::size_t index = 0; index < actions.size(); ++index) {
+      const auto input = static_cast<InputId>(index);
+      const auto& action = state.keymap().action_for(input);
+      if (index != selected) {
+        assert(action.kind == ActionKind::Disabled);
+        continue;
+      }
+      assert(action.kind == ActionKind::HostAction);
+      assert(action.host_action == value);
+      const auto down = ai_keyboard::event_for_action(
+          action, ai_keyboard::InputPhase::Pressed, "", "");
+      const auto up = ai_keyboard::event_for_action(
+          action, ai_keyboard::InputPhase::Released, "", "");
+      assert(down.kind == ai_keyboard::FirmwareEventKind::HostAction);
+      assert(down.value == value);
+      assert(up.kind == ai_keyboard::FirmwareEventKind::None);
+      assert(up.value.empty());
+    }
+  }
+}
+
+void existing_copy_paste_hotkey_and_fixed_text_actions_still_work() {
+  std::array<std::string, 8> actions{};
+  actions.fill("\"disabled\"");
+  actions[0] = "\"copy\"";
+  actions[1] = "\"paste\"";
+  actions[2] = R"({"hotkey":"Ctrl+Alt+Space"})";
+  actions[3] = R"({"text":"回归文字"})";
+  const auto result = ai_keyboard::parse_config_payload(
+      payload_with_key_actions(actions));
+  assert(result.status == ConfigParseStatus::Ok);
+
+  const auto& keymap = result.config.keymap;
+  assert(keymap.action_for(InputId::Key1).kind == ActionKind::Copy);
+  assert(keymap.action_for(InputId::Key2).kind == ActionKind::Paste);
+  assert(keymap.action_for(InputId::Key3).kind == ActionKind::Hotkey);
+  assert(keymap.action_for(InputId::Key3).hotkey == "Ctrl+Alt+Space");
+  assert(keymap.action_for(InputId::Key4).kind == ActionKind::FixedText);
+  assert(keymap.action_for(InputId::Key4).text == "回归文字");
+
+  for (const auto platform : {ai_keyboard::HostPlatform::MacOS,
+                              ai_keyboard::HostPlatform::Windows}) {
+    for (const auto [input, suffix] :
+         {std::pair{InputId::Key1, "C"}, std::pair{InputId::Key2, "V"}}) {
+      const auto& action = keymap.action_for(input);
+      const auto down = ai_keyboard::event_for_action(
+          action, ai_keyboard::InputPhase::Pressed, "", "", platform);
+      const auto up = ai_keyboard::event_for_action(
+          action, ai_keyboard::InputPhase::Released, "", "", platform);
+      const std::string expected =
+          (platform == ai_keyboard::HostPlatform::Windows ? "Ctrl+" : "Meta+") +
+          std::string(suffix);
+      assert(down.kind == ai_keyboard::FirmwareEventKind::HidKeyDown);
+      assert(down.value == expected);
+      assert(up.kind == ai_keyboard::FirmwareEventKind::HidKeyUp);
+      assert(up.value == expected);
+    }
+  }
+
+  const auto hotkey_down = ai_keyboard::event_for_action(
+      keymap.action_for(InputId::Key3), ai_keyboard::InputPhase::Pressed,
+      "", "");
+  const auto hotkey_up = ai_keyboard::event_for_action(
+      keymap.action_for(InputId::Key3), ai_keyboard::InputPhase::Released,
+      "", "");
+  assert(hotkey_down.kind == ai_keyboard::FirmwareEventKind::HidKeyDown);
+  assert(hotkey_down.value == "Ctrl+Alt+Space");
+  assert(hotkey_up.kind == ai_keyboard::FirmwareEventKind::HidKeyUp);
+  assert(hotkey_up.value == "Ctrl+Alt+Space");
+
+  const auto text_down = ai_keyboard::event_for_action(
+      keymap.action_for(InputId::Key4), ai_keyboard::InputPhase::Pressed,
+      "", "");
+  const auto text_up = ai_keyboard::event_for_action(
+      keymap.action_for(InputId::Key4), ai_keyboard::InputPhase::Released,
+      "", "");
+  assert(text_down.kind == ai_keyboard::FirmwareEventKind::FixedText);
+  assert(text_down.value == "回归文字");
+  assert(text_up.kind == ai_keyboard::FirmwareEventKind::None);
+}
+
 void text_caret_selection_requires_cursor_mode_and_encoder_press() {
   const auto valid = ai_keyboard::parse_config_payload(
       payload_with_encoder_press("text_caret_select", "cursor"));
@@ -613,6 +778,10 @@ int main() {
   parses_paired_speaker_sync_credentials();
   rejects_unpaired_or_invalid_speaker_sync_credentials();
   rejects_unknown_named_action();
+  accepts_host_action_and_keeps_the_complete_config_value();
+  rejects_noncanonical_host_action_without_changing_state();
+  all_eight_keys_use_the_same_host_action_config_and_event_path();
+  existing_copy_paste_hotkey_and_fixed_text_actions_still_work();
   text_caret_selection_requires_cursor_mode_and_encoder_press();
   accepts_fixed_text_at_the_960_utf8_byte_limit();
   rejects_fixed_text_above_the_960_utf8_byte_limit();

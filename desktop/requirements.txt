@@ -1,0 +1,8 @@
+numpy==2.5.5
+sherpa-onnx==2.0.4
+sounddevice==0.5.6
+pywin32==312
+aec-audio-processing==1.0.1
+pyaudiowpatch==0.2.12.9
+hidapi==0.16.0
+bleak==3.1.0

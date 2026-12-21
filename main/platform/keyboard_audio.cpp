@@ -35,6 +35,7 @@ constexpr std::uint32_t kWifiConnectTimeoutMs = 12000;
 constexpr std::uint32_t kAudioRuntimeMaxStreamMs = 300000;
 constexpr std::uint32_t kAudioFrameMs = 20;
 constexpr std::uint32_t kAudioSampleRate = 16000;
+constexpr bool kLocalCaptureOnly = true;
 // Keep the microphone and speaker on explicit, disjoint ESP32-S3
 // controllers. I2S_NUM_AUTO would make the assignment depend on which lazy
 // path allocates first and could make microphone availability change in a
@@ -517,7 +518,7 @@ void KeyboardAudioLink::configure(const KeyboardAudioConfig& config) {
           capture_status_ != "mic_restarting") {
         capture_status_ = "mic_preparing";
         should_preconnect = true;
-        should_prepare_microphone = true;
+        should_prepare_microphone = !kLocalCaptureOnly;
       }
     }
     unlock();
@@ -587,6 +588,10 @@ void KeyboardAudioLink::set_audio_io_arbiter(
 }
 
 void KeyboardAudioLink::start_stream(const char* reason, std::uint64_t session_id) {
+  if constexpr (kLocalCaptureOnly) {
+    mark_status("local_only");
+    return;
+  }
   note_network_activity();
   const auto config = config_snapshot();
   if (!config.enabled) {

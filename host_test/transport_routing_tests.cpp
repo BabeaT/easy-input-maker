@@ -47,6 +47,16 @@ void app_commands_prefer_usb_even_when_ble_is_connected() {
              true) == FirmwareTransportRoute::UsbFirst);
 }
 
+void host_actions_keep_the_existing_usb_first_route() {
+  const FirmwareEvent event{
+      FirmwareEventKind::HostAction,
+      "host_action:12345678-1234-1234-1234-123456789abc"};
+  assert(ai_keyboard::route_for_firmware_event(event, true) ==
+         FirmwareTransportRoute::UsbFirst);
+  assert(ai_keyboard::route_for_firmware_event(event, false) ==
+         FirmwareTransportRoute::UsbFirst);
+}
+
 void usb_endpoint_lifetime_treats_every_mount_callback_as_a_new_endpoint() {
   UsbEndpointLifetime lifetime;
   assert(!lifetime.mounted());
@@ -707,6 +717,7 @@ int main() {
   fixed_text_prefers_usb_even_when_ble_is_connected();
   fixed_text_prefers_usb_when_ble_is_not_connected();
   app_commands_prefer_usb_even_when_ble_is_connected();
+  host_actions_keep_the_existing_usb_first_route();
   usb_endpoint_lifetime_treats_every_mount_callback_as_a_new_endpoint();
   usb_unmount_remount_is_visible_when_intermediate_state_is_not_sampled();
   usb_endpoint_epoch_wraps_without_exposing_zero();
