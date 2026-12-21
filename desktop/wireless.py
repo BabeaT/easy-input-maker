@@ -94,15 +94,16 @@ async def receive(client, fifo, stopping):
             except Full: overflow = True
 
     async def send(code):
-        await asyncio.wait_for(client.write_gatt_char(
-            CONTROL, struct.pack("<BI", code, token), response=True), 1.5)
+        await with_timeout(client.write_gatt_char(
+            CONTROL, struct.pack("<BI", code, token), response=True), 1.5,
+            {0: "停止蓝牙录音超时", 1: "键盘未确认启动录音", 2: "键盘未确认录音心跳"}[code])
 
-    await client.start_notify(STREAM, notify)
-    started = False
+    await with_timeout(client.start_notify(STREAM, notify), 3, "订阅键盘音频通知超时")
+    start_requested = False
     try:
         if stopping.is_set(): return
+        start_requested = True
         await send(1)
-        started = True
         begin = beat = time.monotonic()
         while not stopping.is_set():
             now = time.monotonic()
@@ -117,15 +118,28 @@ async def receive(client, fifo, stopping):
                 beat = now
             await asyncio.sleep(.04)
     finally:
-        try:
-            if started and client.is_connected: await send(0)
-        finally:
-            if client.is_connected: await client.stop_notify(STREAM)
+        if client.is_connected:
+            # An ACK may be lost after the keyboard accepts Start. Attempt
+            # Stop even then. The firmware lease also expires without a heartbeat.
+            if start_requested:
+                try: await send(0)
+                except Exception: pass
+            try:
+                await asyncio.wait_for(client.stop_notify(STREAM), 1)
+            except Exception:
+                pass
+
+
+async def with_timeout(call, seconds, message):
+    try:
+        return await asyncio.wait_for(call, seconds)
+    except TimeoutError:
+        raise AudioError(message) from None
 
 
 async def connect(fifo, stopping):
     from bleak import BleakClient
-    device = await asyncio.wait_for(keyboard(), 5)
+    device = await with_timeout(keyboard(), 5, "查询已配对键盘超时")
     if stopping.is_set(): return
     from bleak.exc import BleakGATTProtocolError
     # Windows may reject uncached discovery on a paired HID device (error 22).
@@ -133,15 +147,22 @@ async def connect(fifo, stopping):
     try:
         for cached in (True, False):
             if stopping.is_set(): return
-            async with BleakClient(device, services=[SERVICE], timeout=8,
-                                   winrt={"use_cached_services": cached}) as client:
-                if stopping.is_set(): return
-                service = client.services.get_service(SERVICE)
-                if cached and (not service or not all(service.get_characteristic(c)
-                                                       for c in (CONTROL, STREAM))):
-                    continue
-                await receive(client, fifo, stopping)
-                return
+            opening = True
+            try:
+                async with BleakClient(device, services=[SERVICE], timeout=8,
+                                       winrt={"use_cached_services": cached}) as client:
+                    opening = False
+                    if stopping.is_set(): return
+                    service = client.services.get_service(SERVICE)
+                    if cached and (not service or not all(service.get_characteristic(c)
+                                                           for c in (CONTROL, STREAM))):
+                        continue
+                    await receive(client, fifo, stopping)
+                    return
+            except TimeoutError:
+                if opening:
+                    raise AudioError("连接键盘蓝牙音频服务超时，请确认键盘开机并已唤醒") from None
+                raise
     except PermissionError as exc:
         raise AudioError("Windows 拒绝访问键盘蓝牙音频服务，已停止收音") from exc
     except BleakGATTProtocolError as exc:

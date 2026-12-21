@@ -194,7 +194,9 @@ def _capture(name, stop, options, meter, meeting, on_air):
             try: block = fifo.get(timeout=.1)
             except Empty:
                 if time.monotonic() > deadline:
-                    raise wireless.AudioError("输入设备没有返回声音") from None
+                    if ble:
+                        raise wireless.AudioError("等待键盘蓝牙音频超时") from None
+                    raise wireless.AudioError("所选麦克风没有返回声音") from None
                 continue
             deadline = time.monotonic() + 2
             try: ref = refs.get_nowait() if refs is not None else None

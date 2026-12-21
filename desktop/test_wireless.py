@@ -37,6 +37,25 @@ class Wireless(unittest.TestCase):
             make.assert_called_once()
             receive.assert_awaited_once()
 
+    def test_connection_timeout_has_actionable_error(self):
+        with patch.object(w,"keyboard",new_callable=AsyncMock), patch("bleak.BleakClient") as make:
+            make.return_value.__aenter__.side_effect = TimeoutError()
+            with self.assertRaisesRegex(w.AudioError,"连接键盘蓝牙音频服务超时"):
+                asyncio.run(w.connect(Queue(),threading.Event()))
+
+    def test_missing_start_ack_still_attempts_stop(self):
+        connection = MagicMock()
+        connection.start_notify = AsyncMock()
+        connection.stop_notify = AsyncMock()
+        connection.write_gatt_char = AsyncMock(side_effect=[TimeoutError(), None])
+        with self.assertRaisesRegex(w.AudioError,"键盘未确认启动录音"):
+            asyncio.run(w.receive(connection,Queue(),threading.Event()))
+        commands = [struct.unpack("<BI", call.args[1])
+                    for call in connection.write_gatt_char.await_args_list]
+        self.assertEqual([code for code, _ in commands],[1,0])
+        self.assertEqual(commands[0][1],commands[1][1])
+        connection.stop_notify.assert_awaited_once()
+
     def test_com_balance(self):
         for hr in (0,1,-2147417850):
             with patch.object(audio.ctypes,"WinDLL") as dll:
