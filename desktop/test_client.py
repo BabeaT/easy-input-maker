@@ -49,6 +49,11 @@ class Tests(unittest.TestCase):
             self.assertEqual(app.source.get(),"BabeaT Studio · 蓝牙键盘麦克风")
             tabs = next(w for w in root.winfo_children() if isinstance(w,client.ttk.Notebook))
             self.assertEqual(len(app.bindings),8)
+            for i,key in enumerate(app.key_cells):
+                key.invoke()
+                self.assertEqual(app.selected_key,i)
+                self.assertIn(f"KEY{i+1}",app.key_selection.get())
+                self.assertTrue(app.sync_button.instate(("disabled",)))
             for var in app.bindings:
                 var.set("翻译")
             for i in range(8):

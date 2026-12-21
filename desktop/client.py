@@ -62,16 +62,6 @@ class Client(Tools):
         self.result = tk.Text(voice, height=5, wrap="word", font=("Microsoft YaHei UI", 11))
         self.result.pack(fill="both", expand=True)
         ttk.Button(voice, text="复制 AI 结果", command=lambda:self.copy(self.result)).pack(anchor="e", pady=5)
-        ttk.Label(keys, text="点击键号试用本地动作 · 原生编辑键需写入后生效").pack(anchor="w")
-        self.bindings = []
-        for i, action in enumerate(self.cfg["keys"]):
-            row = ttk.Frame(keys)
-            row.pack(anchor="w", pady=5)
-            ttk.Button(row, text=f"KEY {i+1}", command=lambda i=i:self.simulate(i,tabs)).pack(side="left")
-            var = tk.StringVar(value=action)
-            self.bindings.append(var)
-            ttk.Combobox(row, textvariable=var, state="readonly",
-                         values=board.ACTIONS).pack(side="left", padx=14)
         self.key_controls(keys)
         ttk.Label(dictionary, text="每行一条，例如  扣得克斯 => Codex").pack(anchor="w")
         self.rules = tk.Text(dictionary, height=14)
@@ -131,7 +121,8 @@ class Client(Tools):
         secret = self.fields["secret"].get().strip()
         try:
             cfg.update(self.options(),ids=self.ids,workflow=self.flow.get("1.0","end-1c"))
-            board.payload(cfg["keys"],self.ids)
+            if len(cfg["keys"])!=8 or any(action not in board.EDIT_ACTIONS for action in cfg["keys"]):
+                raise ValueError("八键动作无效")
             core.correct("",cfg["rules"])
             if cfg["url"] or secret:
                 target = core.endpoint(cfg["url"])
@@ -146,9 +137,9 @@ class Client(Tools):
         except Exception:
             self.state.set("保存失败，请检查词库、接口地址和凭据")
 
-    def simulate(self,i,tabs):
-        action = self.bindings[i].get()
-        if action in board.NATIVE: return
+    def simulate(self,i,tabs,action=None):
+        action = self.bindings[i].get() if action is None else action
+        if action in board.NATIVE or action in ("固定文字","快捷键"): return
         if action == "复制原文": return self.copy(self.raw)
         if action == "复制结果": return self.copy(self.result)
         if action == "工作流": return self.workflow()
@@ -263,7 +254,13 @@ class Client(Tools):
                 self.meeting_level["value"]=value
                 self.indicator.set("● 麦克风工作中")
             elif kind=="key":
-                if not self.hid_stop.is_set(): self.simulate(value,self.tabs)
+                if not self.hid_stop.is_set():
+                    self.key_flash = value
+                    self.key_status.set(f"收到实体 {board.KEY_NAMES[value]} · {self.live_actions[value]}")
+                    self.render_keys()
+                    self.simulate(value,self.tabs,self.live_actions[value])
+            elif kind=="key_task":
+                self.handle_key_task(*value)
             elif kind=="hotkey_error":
                 self.hotkey.set(False)
                 self.state.set("快捷键被占用，未启用")

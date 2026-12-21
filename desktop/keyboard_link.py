@@ -1,6 +1,9 @@
 """Babea HID user actions. No global key hook, no writes until explicitly requested."""
 import binascii
 import json
+import os
+import re
+import secrets
 import struct
 import time
 import uuid
@@ -10,6 +13,176 @@ from voice_core import PRESETS
 NATIVE = {"未绑定":"disabled","复制":"copy","粘贴":"paste","全选":"select_all","撤销":"undo"}
 LOCAL = ("听写","润色","翻译","自定义","结束","复制原文","复制结果","工作流")
 ACTIONS = tuple(dict.fromkeys(LOCAL + tuple(PRESETS) + tuple(NATIVE)))
+EDIT_ACTIONS = ACTIONS + ("快捷键", "固定文字")
+KEY_NAMES = tuple(f"KEY{i}" for i in range(1,9))
+USB_ID = (0x303a, 0x1006)
+
+
+def usb_keyboards():
+    return [d for d in hid.enumerate(*USB_ID)
+            if d["usage_page"] == 0xff00 and d["usage"] == 2
+            and d["interface_number"] == 0]
+
+
+def fingerprint(data):
+    return len(data), binascii.crc_hqx(data,65535)
+
+
+def read_status(dev):
+    request = secrets.randbits(32) or 1
+    if dev.send_feature_report(struct.pack("<B3sBIB7x",19,b"S3R",1,request,1)) != 17:
+        raise OSError("无法发出 USB 状态读取请求")
+    chunks = {}
+    metadata = None
+    deadline = time.monotonic()+3
+    while time.monotonic()<deadline:
+        report = bytes(dev.read(64,100))
+        if len(report)!=64 or report[:2]!=b"\x11\x04" or report[5]!=1:
+            continue
+        seen, size, crc = struct.unpack_from("<IHH",report,6)
+        if seen!=request:
+            continue
+        index, count, length = report[2:5]
+        if not 0<size<=512 or count!=(size+49)//50 or index>=count:
+            raise ValueError("键盘状态长度无效")
+        expected = min(50,size-index*50)
+        if length != expected+9 or (metadata and metadata!=(size,crc)) or index in chunks:
+            raise ValueError("键盘状态分包不完整")
+        metadata = size, crc
+        chunks[index] = report[14:14+expected]
+        if len(chunks)==count:
+            data = b"".join(chunks[i] for i in range(count))
+            if fingerprint(data)!=metadata:
+                raise ValueError("键盘状态校验失败")
+            status = json.loads(data)
+            if status.get("schema")!="ai_keyboard.config_status.v1" or status.get("saved") is not True:
+                raise ValueError("键盘未确认当前保存状态")
+            if type(status.get("bytes")) is not int or type(status.get("crc16")) is not int:
+                raise ValueError("键盘未返回有效配置指纹")
+            return status
+    raise TimeoutError("USB 状态读取超时")
+
+
+def snapshot(path):
+    dev = hid.device()
+    dev.open_path(path)
+    try:
+        return read_status(dev)
+    finally:
+        dev.close()
+
+
+def _unique_fields(pairs):
+    result = dict(pairs)
+    if len(result)!=len(pairs):
+        raise ValueError("配置包含重复字段")
+    return result
+
+
+def _invalid_number(_):
+    raise ValueError("原配置含无效数字")
+
+
+def configuration(data):
+    if not 0<len(data)<=2048 or b"\0" in data:
+        raise ValueError("原配置长度无效")
+    doc = json.loads(data.decode("utf-8"),object_pairs_hook=_unique_fields,
+                     parse_constant=_invalid_number)
+    try:
+        profile = doc["profiles"][0]
+        keys = profile["keys"]
+        if (doc["schema"]!="ai_keyboard.v1" or not isinstance(profile["encoder"],dict)
+                or any(not isinstance(keys[key],dict) or "press" not in keys[key] for key in KEY_NAMES)):
+            raise ValueError("原配置缺少完整的八键或旋钮设置")
+    except (KeyError,IndexError,TypeError):
+        raise ValueError("需要完整且未经重排的 Maker 配置 JSON") from None
+    return doc,keys
+
+
+def require_baseline(data,status,expected=None):
+    if not status["bytes"]:
+        raise ValueError("键盘没有保存的配置。当前固件无法导出可恢复的原配置，同步已锁定")
+    if (status["bytes"],status["crc16"])!=fingerprint(data):
+        raise ValueError("原配置与设备的当前长度或 CRC 不一致，不能同步")
+    if expected is not None and status.get("target_platform")!=expected:
+        raise ValueError("键盘系统模式已变化，请重新读取")
+    doc,keys = configuration(data)
+    platform = status.get("target_platform")
+    if platform not in ("windows","macos") or doc.get("target_platform",platform)!=platform:
+        raise ValueError("原配置与当前系统模式不同，同步可能改变其他键位")
+    return doc,keys
+
+
+def action_value(action,value,uid):
+    if action=="快捷键":
+        if not re.fullmatch(r"(?:(?:Ctrl|Shift|Alt|Meta)\+)*(?:[A-Z0-9]|F(?:[1-9]|1[0-2])|Return|Tab|Space|Esc|Backspace|Up|Down|Left|Right)",value):
+            raise ValueError("快捷键格式示例 Ctrl+Shift+A")
+        return {"hotkey":value}
+    if action=="固定文字":
+        if not value or len(value.encode("utf-8"))>960 or any(ord(c)<32 for c in value):
+            raise ValueError("固定文字限单行，最多 960 个 UTF-8 字节")
+        return {"text":value}
+    if action in NATIVE:
+        return NATIVE[action]
+    if action not in ACTIONS or str(uuid.UUID(uid))!=uid:
+        raise ValueError("动作或键位标识无效")
+    return "host_action:"+uid
+
+
+def patch_keys(original,edits):
+    doc,keys = configuration(original)
+    # Editing this older preset breaks the firmware's automatic upgrade of
+    # its last four bindings, even when their original JSON is unchanged.
+    if (tuple(keys[k]["press"] for k in KEY_NAMES[:4]) ==
+            ("voice_ptt_hold",{"hotkey":"Return"},"edit_ptt_hold",{"hotkey":"Backspace"})
+            and any(keys[k]["press"] in ({"hotkey":"Meta+"+c},{"hotkey":"Ctrl+"+c})
+                    for k,c in zip(KEY_NAMES[4:],"ACVZ"))):
+        raise ValueError("旧配置会触发固件的自动键位迁移，无法保证其他键保持原行为")
+    for index,value in edits.items():
+        if not 0<=index<8:
+            raise ValueError("只允许修改八个实体主键")
+        keys[KEY_NAMES[index]]["press"] = value
+    data = json.dumps(doc,ensure_ascii=False,separators=(",",":"),allow_nan=False).encode("utf-8")
+    if len(data)>2048:
+        raise ValueError("合并后配置超过 2048 字节")
+    return data
+
+
+def backup(data,directory):
+    directory.mkdir(parents=True,exist_ok=True)
+    file = directory / f"keyboard-before-{secrets.token_hex(8)}.json"
+    with file.open("xb") as out:
+        out.write(data)
+        out.flush()
+        os.fsync(out.fileno())
+    if file.read_bytes()!=data:
+        raise OSError("原配置备份校验失败")
+    return file
+
+
+def sync_keys(path,original,edits,directory,platform):
+    if not edits:
+        raise ValueError("没有待同步的按键")
+    data = patch_keys(original,edits)
+    dev = hid.device()
+    dev.open_path(path)
+    try:
+        require_baseline(original,read_status(dev),platform)
+        backup(original,directory)
+        require_baseline(original,read_status(dev),platform)
+        for packet in reports(data):
+            if dev.send_feature_report(packet)!=64:
+                raise OSError("USB 写入未确认，请重新读取状态")
+        end = time.monotonic()+5
+        while time.monotonic()<end:
+            if acknowledged(bytes(dev.read(64,100)),data):
+                break
+        else:
+            raise TimeoutError("键盘未确认保存，请读取状态后再处理")
+        require_baseline(data,read_status(dev),platform)
+        return data
+    finally:
+        dev.close()
 
 
 def device_path(devices, usb_only=False):
@@ -58,21 +231,12 @@ def decode(report,ids):
         return None
 
 
-def run(ids,stop,events,sync=None):
-    path = device_path(hid.enumerate(0x303a,0x1006), sync is not None)
+def run(ids,stop,events,path=None):
+    if path is None:
+        path = device_path(usb_keyboards(),True)
     dev=hid.device()
     try:
         dev.open_path(path)
-        if sync is not None:
-            for packet in reports(sync):
-                if dev.send_feature_report(packet)!=64:
-                    raise OSError("短写")
-            end=time.monotonic()+5
-            while time.monotonic()<end:
-                if acknowledged(bytes(dev.read(64,100)),sync):
-                    events.put(("state","键盘已确认保存 · 长度和校验值一致"))
-                    return
-            raise TimeoutError("未收到匹配的保存确认，设备状态未知")
         events.put(("state","正在监听键盘 · 仅接收已绑定的动作"))
         while not stop.is_set():
             index=decode(bytes(dev.read(64,100)),ids)

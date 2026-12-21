@@ -16,6 +16,46 @@ from controls import apply_flow
 
 
 class Integration(unittest.TestCase):
+    def test_surgical_sync_backs_up_before_writing_and_preserves_other_fields(self):
+        import tempfile
+        original = json.loads(self.data)
+        original["wifi_ssid"] = "synthetic test only"
+        original["profiles"][0]["keys"]["KEY3"]["another_field"] = 42
+        original["profiles"].append({"id":"another_profile"})
+        raw = json.dumps(original).encode()
+        patch_data = board.patch_keys(raw,{2:"paste"})
+        expected = json.loads(raw)
+        expected["profiles"][0]["keys"]["KEY3"]["press"] = "paste"
+        self.assertEqual(json.loads(patch_data),expected)
+        def status(data):
+            size,crc = board.fingerprint(data)
+            return dict(bytes=size,crc16=crc,target_platform="windows")
+        ack = struct.pack("<7BHHB",17,3,0,1,7,1,1,*board.fingerprint(patch_data),1)
+        with tempfile.TemporaryDirectory() as tmp, patch.object(board.hid,"device") as make, \
+                patch.object(board,"read_status",side_effect=[status(raw),status(raw),status(patch_data)]):
+            folder = Path(tmp)
+            dev = make.return_value
+            def write(packet):
+                (saved,) = folder.glob("*.json")
+                self.assertEqual(saved.read_bytes(),raw)
+                return len(packet)
+            dev.send_feature_report.side_effect = write
+            dev.read.return_value = ack
+            self.assertEqual(board.sync_keys(b"usb",raw,{2:"paste"},folder,"windows"),patch_data)
+            self.assertEqual([call.args[0] for call in dev.send_feature_report.call_args_list],
+                             list(board.reports(patch_data)))
+
+    def test_empty_or_changed_baseline_sends_no_write(self):
+        import tempfile
+        size,crc = board.fingerprint(self.data)
+        for status in (dict(bytes=0,crc16=0),dict(bytes=size,crc16=crc^1)):
+            with tempfile.TemporaryDirectory() as tmp, patch.object(board.hid,"device") as make, \
+                    patch.object(board,"read_status",return_value=status):
+                with self.assertRaises(ValueError):
+                    board.sync_keys(b"usb",self.data,{1:"copy"},Path(tmp),"windows")
+                make.return_value.send_feature_report.assert_not_called()
+                self.assertEqual(list(Path(tmp).iterdir()),[])
+
     def test_input_transient_overflow(self):
         fifo = queue.Queue(12)
         stream = audio.InputBuffer(fifo)
