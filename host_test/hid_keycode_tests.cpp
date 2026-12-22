@@ -108,8 +108,28 @@ void maps_ascii_text_characters() {
   assert(!unknown.valid);
 }
 
+void maps_extended_function_keys_for_companion_triggers() {
+  const auto f13 = ai_keyboard::hid_report_for_hotkey("F13");
+  const auto f17 = ai_keyboard::hid_report_for_hotkey("F17");
+  const auto f24 = ai_keyboard::hid_report_for_hotkey("F24");
+  const auto f25 = ai_keyboard::hid_report_for_hotkey("F25");
+  const auto f0 = ai_keyboard::hid_report_for_hotkey("F0");
+
+  assert(f13.valid);
+  assert(f13.modifier == 0x00);
+  assert(f13.keycode == 0x68);
+  assert(f13.keycodes[0] == 0x68);
+  assert(f17.valid);
+  assert(f17.keycode == 0x6C);
+  assert(f24.valid);
+  assert(f24.keycode == 0x73);
+  assert(!f25.valid);
+  assert(!f0.valid);
+}
+
 int main() {
   maps_named_keys_to_keyboard_usage_ids();
+  maps_extended_function_keys_for_companion_triggers();
   maps_modifier_only_hotkeys();
   rejects_apple_fn_hotkeys();
   maps_modifier_chords();

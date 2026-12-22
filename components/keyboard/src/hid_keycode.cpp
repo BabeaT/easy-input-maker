@@ -127,6 +127,12 @@ bool keycode_for_token(const std::string& token, std::uint8_t* keycode) {
       *keycode = static_cast<std::uint8_t>(0x3A + (number - 1));
       return true;
     }
+    // F13-F24 exist on no common keyboard, so a desktop companion can claim
+    // them as dedicated trigger keys without colliding with other software.
+    if (number >= 13 && number <= 24) {
+      *keycode = static_cast<std::uint8_t>(0x68 + (number - 13));
+      return true;
+    }
   }
   return false;
 }
