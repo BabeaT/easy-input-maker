@@ -1,6 +1,26 @@
 # BabeaT Studio
 
-Windows 本地听写、八键配置、USB／BLE 麦克风与会议音频转发实验客户端。界面版本 1.1。研发状态与已知故障见根目录 HANDOFF.md。
+Windows 本地 AI 语音输入法、八键配置、USB／BLE 麦克风与会议音频转发实验客户端。研发状态与已知故障见根目录 HANDOFF.md。
+
+## Studio 2（studio_app.py，默认启动）
+
+托盘常驻的语音输入：按住键盘 KEY1 说话，松开后文字进入光标所在窗口；点按一次可连续口述，再按一次结束，Esc 作废。主窗口是 BLACKBOOK 风格的本子（TODAY / TAPES / FLOW / PADS / WORDS / LIVE / RULES）。
+
+- 触发：系统键盘钩子接管右 Win（出厂 KEY1）、右 Alt（出厂 KEY3 与电脑键盘）以及 F13–F17（新固件同步后的 PAD）。被接管的键不会传给其他程序。可在 RULES 页改。
+- 识别：启动时后台并行加载并预热本地模型；按下即开始收音，模型未就绪时音频先缓存。
+- 笔法：RAW 本地去口头禅；CLEAN / BARS / REMIX / DM / AI 改选中走用户自带的 OpenAI 兼容接口（默认 DeepSeek），流式返回，20 秒无结果退回原话。密钥只存在 Windows 凭据管理器。
+- 上屏：剪贴板粘贴后还原原剪贴板，并标记不进入 Win+V 历史；目标窗口变化时只复制不粘贴。
+- 记录：文字长期保存在本机 SQLite；录音保留 24 小时后自动删除。
+- 会议：会议转发与听写共用一路采集；听写期间会议端自动送静音（可关），F17 / PAD 8 切换会议静音。
+- 日志：`%LOCALAPPDATA%\BabeaVoice\logs\studio.log`，只记录代码位置，不记录用户文本。
+
+安装：在 `setup.ps1`、`setup-models.ps1` 之后运行 `setup-fonts.ps1` 下载界面字体（OFL / Apache 2.0，不入库）。回家测试步骤见 `docs/studio/02-P0-回家测试清单.md`。旧版 Tkinter 界面仍可用 `.venv/Scripts/python.exe client.py` 启动。
+
+纯逻辑测试可在任意系统运行：
+
+```powershell
+& .venv/Scripts/python.exe -m unittest test_machine test_flows test_history test_padmap test_services
+```
 
 ## 新电脑安装
 

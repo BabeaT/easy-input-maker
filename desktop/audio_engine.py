@@ -148,15 +148,22 @@ def audio_apartment():
         ole.CoUninitialize()
 
 
-def capture(name, stop, options, meter, meeting=False, on_air=None):
+def capture(name, stop, options, meter, meeting=False, on_air=None, gate=None, taps=None):
+    """Yield 100 ms float32 chunks.
+
+    gate: callable; while it returns True the meeting output receives silence
+          (dictation in progress or meeting mute). Capture itself continues.
+    taps: list of queues; every processed 10 ms block is also offered to each
+          queue so dictation can share a running meeting stream (one BLE stream).
+    """
     with audio_apartment():
         try:
-            yield from _capture(name, stop, options, meter, meeting, on_air)
+            yield from _capture(name, stop, options, meter, meeting, on_air, gate, taps)
         except sd.PortAudioError as exc:
             raise wireless.AudioError("音频流启动或传输失败，请检查所选麦克风和虚拟声卡") from exc
 
 
-def _capture(name, stop, options, meter, meeting, on_air):
+def _capture(name, stop, options, meter, meeting, on_air, gate=None, taps=None):
     devices = wasapi_devices()
     ble = name == wireless.SOURCE
     try:
@@ -205,10 +212,14 @@ def _capture(name, stop, options, meter, meeting, on_air):
                 out = processor.process(block, ref)
             except Exception as exc:
                 raise wireless.AudioError("音频增强处理失败，可关闭降噪、增益和回声消除后重试") from exc
+            if taps:
+                for q in list(taps):
+                    try: q.put_nowait(out)
+                    except Full: pass
             if dest is not None:
                 if not dest.active:
                     raise wireless.AudioError("虚拟声卡输出中断，转发已停止")
-                playout.blocks.append(out)
+                playout.blocks.append(np.zeros_like(out) if gate is not None and gate() else out)
                 if on_air and playout.active.is_set():
                     on_air()
                     on_air = None

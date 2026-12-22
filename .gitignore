@@ -42,3 +42,8 @@ credentials/
 *.pfx
 
 # Keep dependencies.lock tracked for reproducible builds.
+
+# Desktop client local environment, downloaded fonts and shortcuts
+desktop/.venv/
+desktop/ui/fonts/
+desktop/*.lnk

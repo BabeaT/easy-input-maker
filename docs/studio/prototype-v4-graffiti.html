@@ -1,0 +1,787 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BabeaT Studio · BLACKBOOK GRAFFITI v0.4</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/lxgw-wenkai-screen-webfont/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/anton/index.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/permanent-marker/index.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/zcool-qingke-huangyou/index.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/rubik-spray-paint/index.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/rubik-wet-paint/index.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/sedgwick-ave-display/index.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/zhi-mang-xing/index.css">
+<style>
+:root{
+  --black:#141414; --black-2:#232220; --paper:#F3EEE2; --paper-2:#E8E1CF; --rule:#CFD8DF; --margin:#E46A58;
+  --acid:#D8FF3E; --acid-2:#C2EA1F; --rec:#FF3B2F; --pink:#FF7EB6; --blue:#4DA3FF; --yellow:#FFC83D;
+  --ink:#1B1A18; --ink-2:#55514A; --ink-3:#8F897E;
+  --display:"Anton","ZCOOL QingKe HuangYou",Impact,sans-serif;
+  --cn:"ZCOOL QingKe HuangYou","Anton","Microsoft YaHei UI",sans-serif;
+  --hand:"LXGW WenKai Screen","KaiTi","STKaiti","Kaiti SC",serif;
+  --marker:"Permanent Marker","LXGW WenKai Screen","KaiTi",cursive;
+  --ui:"Segoe UI","Microsoft YaHei UI","PingFang SC",sans-serif;
+  --mono:"Cascadia Code","JetBrains Mono",Consolas,monospace;
+  --spray:"Rubik Spray Paint","Anton",Impact,sans-serif; --wet:"Rubik Wet Paint","Anton",Impact,sans-serif;
+  --gtag:"Sedgwick Ave Display","Permanent Marker",cursive; --brush:"Zhi Mang Xing","LXGW WenKai Screen","KaiTi",cursive;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:#1A1918;color:var(--ink);font:14px/1.55 var(--ui);-webkit-font-smoothing:antialiased}
+body{background:radial-gradient(1200px 700px at 10% -10%,#2C2A27,transparent),#171615}
+button{font:inherit;color:inherit;cursor:pointer;border:0;background:none;padding:0}
+.noise{position:relative}
+.noise::after{content:"";position:absolute;inset:0;pointer-events:none;opacity:.35;mix-blend-mode:multiply;border-radius:inherit;
+  background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 .45  0 0 0 0 .4  0 0 0 0 .32  0 0 0 .22 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>")}
+
+/* ---------- proto chrome ---------- */
+.bar{position:sticky;top:0;z-index:50;display:flex;align-items:center;gap:16px;padding:12px 28px;background:rgba(20,20,20,.9);backdrop-filter:blur(8px);border-bottom:1px solid #2E2C29;color:#EDE7DA}
+.wordmark{display:flex;align-items:center;gap:10px}
+.wordmark b{font:400 26px/1 var(--display);letter-spacing:1px;color:#fff}
+.wordmark .wm{font:400 11px/1 var(--display);letter-spacing:1.5px;background:var(--acid);color:#111;padding:4px 7px;transform:rotate(-4deg);border-radius:2px}
+.wordmark small{color:#9C968B;font-size:12px}
+.vtabs{margin-left:auto;display:flex;gap:6px}
+.vtabs button{font:400 14px var(--display);letter-spacing:1px;padding:7px 14px;color:#BDB6A8;background:#24221F;border-radius:3px}
+.vtabs button.on{background:var(--acid);color:#111;transform:rotate(-1.5deg)}
+.view{display:none;padding:26px 28px 40px;max-width:1340px;margin:0 auto}
+.view.on{display:block}
+.vtitle{display:flex;align-items:baseline;gap:14px;color:#EDE7DA;margin-bottom:16px}
+.vtitle h2{margin:0;font:400 30px/1 var(--display);letter-spacing:1px;color:#fff}
+.vtitle p{margin:0;color:#A9A296}
+
+/* ---------- desktop ---------- */
+.desk-row{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:22px;align-items:start}
+.desktop{position:relative;aspect-ratio:16/10;border-radius:12px;overflow:hidden;box-shadow:0 20px 50px rgba(0,0,0,.5);
+  background:radial-gradient(900px 500px at 15% 10%,#6B7F86,transparent 60%),radial-gradient(700px 500px at 100% 100%,#3B2E36,transparent 60%),linear-gradient(135deg,#55666B,#2A2A33)}
+.win{position:absolute;left:7%;top:7%;width:62%;height:70%;background:#fff;border-radius:9px;box-shadow:0 20px 50px rgba(0,0,0,.4);display:flex;flex-direction:column;overflow:hidden}
+.win-bar{height:34px;display:flex;align-items:center;gap:10px;padding:0 12px;background:#F3F3F3;border-bottom:1px solid #E4E4E4;font-size:12px;color:#444}
+.win-bar .dots{margin-left:auto;display:flex;gap:14px;color:#777}
+.doc{flex:1;padding:22px 30px;font:15px/1.9 "Microsoft YaHei UI","PingFang SC",sans-serif;color:#222;white-space:pre-wrap;overflow:auto}
+.doc h4{margin:0 0 6px;font-size:18px;white-space:normal}
+.doc .ins{background:rgba(216,255,62,.55);transition:background 2.5s}
+.doc .ins.settled{background:transparent}
+.caret{display:inline-block;width:1.5px;height:1.15em;background:#222;vertical-align:-3px;animation:blink 1s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+.win2{position:absolute;right:5%;top:15%;width:24%;height:40%;background:#FAFAFA;border-radius:9px;opacity:.9;padding:10px;font-size:11px;color:#666;box-shadow:0 10px 30px rgba(0,0,0,.3)}
+.win2 .ln{height:8px;border-radius:4px;background:#E7E7E7;margin:8px 0}
+.taskbar{position:absolute;left:0;right:0;bottom:0;height:42px;background:rgba(240,240,240,.85);backdrop-filter:blur(10px);display:flex;align-items:center;padding:0 12px;gap:10px}
+.taskbar .app{width:26px;height:26px;border-radius:6px;background:#fff}
+.tray{margin-left:auto;display:flex;align-items:center;gap:12px;font-size:12px;color:#333}
+.tray-icon{position:relative;width:24px;height:24px;border-radius:5px;background:var(--black);color:var(--acid);display:grid;place-items:center;font:400 14px var(--display)}
+.tray-icon i{position:absolute;right:-3px;bottom:-3px;width:10px;height:10px;border-radius:50%;border:2px solid #F0F0F0;background:#3BB273}
+.tray-icon[data-s=rec] i{background:var(--rec);animation:pulse 1s infinite}
+.tray-icon[data-s=busy] i{background:var(--acid)}
+.tray-icon[data-s=live] i{background:var(--blue)}
+@keyframes pulse{50%{transform:scale(1.3)}}
+
+/* capsule = gaffer tape strip */
+.cap-wrap{position:absolute;left:50%;bottom:60px;transform:translate(-50%,14px) rotate(-1deg);display:flex;flex-direction:column;align-items:center;gap:8px;opacity:0;pointer-events:none;transition:opacity .15s,transform .22s cubic-bezier(.2,.9,.3,1.3)}
+.cap-wrap.show{opacity:1;transform:translate(-50%,0) rotate(-1deg)}
+.lyric{display:none;max-width:460px;padding:6px 16px 6px 40px;font:16px/30px var(--hand);color:#1B1A18;border-radius:2px;box-shadow:0 10px 24px rgba(0,0,0,.35);
+  background:linear-gradient(90deg,transparent 28px,var(--margin) 28px 30px,transparent 30px),repeating-linear-gradient(180deg,var(--paper) 0 29px,var(--rule) 29px 30px)}
+.lyric .x{color:#8F897E;text-decoration:line-through;text-decoration-color:#111;text-decoration-thickness:3px}
+.cap-wrap[data-state=rec] .lyric.has{display:block}
+.tape{display:flex;align-items:center;gap:10px;height:46px;padding:0 16px 0 12px;color:#F3EEE2;background:linear-gradient(180deg,#2A2826,#161514);box-shadow:0 12px 28px rgba(0,0,0,.45);
+  clip-path:polygon(0 8%,2% 0,5% 6%,8% 0,92% 0,95% 7%,98% 0,100% 9%,100% 91%,98% 100%,95% 93%,92% 100%,8% 100%,5% 94%,2% 100%,0 92%)}
+.cap-sticker{font:400 13px/1 var(--display);letter-spacing:1px;padding:5px 8px 4px;background:var(--acid);color:#111;transform:rotate(-5deg);border-radius:2px;white-space:nowrap}
+.rec{display:flex;align-items:center;gap:6px;font:400 14px/1 var(--display);letter-spacing:1px;color:var(--rec)}
+.rec::before{content:"";width:10px;height:10px;border-radius:50%;background:var(--rec);box-shadow:0 0 10px var(--rec);animation:pulse 1s infinite}
+.eq{display:flex;align-items:flex-end;gap:3px;height:24px;width:132px}
+.eq i{flex:1;background:var(--acid);height:3px;transition:height .07s}
+.eq i:nth-child(3n){background:#F3EEE2}
+.tm{font:13px var(--mono);color:#B9B2A4;min-width:40px}
+.cap-msg{display:none;font:16px var(--hand);white-space:nowrap}
+.cap-hint{font:400 12px var(--ui);color:#fff;background:rgba(0,0,0,.55);padding:2px 10px;border-radius:2px}
+.vinyl{display:none;width:22px;height:22px;border-radius:50%;background:radial-gradient(circle,var(--acid) 0 3px,#111 3px 5px,#333 5px 6px,#111 6px 8px,#2A2A2A 8px 9px,#111 9px);animation:spin .9s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.cap-wrap:not([data-state=rec]) .rec,.cap-wrap:not([data-state=rec]) .eq,.cap-wrap:not([data-state=rec]) .tm,.cap-wrap:not([data-state=rec]) .cap-hint{display:none}
+.cap-wrap:not([data-state=rec]) .cap-msg{display:block}
+.cap-wrap[data-state=busy] .vinyl{display:block}
+.cap-wrap[data-state=done] .tape{background:var(--acid);color:#111}
+.cap-wrap[data-state=done] .cap-sticker{background:#111;color:var(--acid)}
+.cap-wrap[data-state=warn] .tape{background:var(--yellow);color:#111}
+.cap-wrap[data-state=warn] .cap-sticker{background:#111;color:var(--yellow)}
+.cap-wrap[data-state=err] .tape{background:var(--rec);color:#fff}
+.cap-wrap[data-state=err] .cap-sticker{background:#111;color:#fff}
+
+.sim{background:var(--paper);border-radius:4px;padding:18px;display:flex;flex-direction:column;gap:14px;transform:rotate(.4deg)}
+.sim h3{margin:0;font:400 22px/1 var(--display);letter-spacing:1px}
+.lbl{font:12px var(--ui);color:var(--ink-3);margin-bottom:6px}
+.seg{display:flex;gap:4px}
+.seg button{flex:1;padding:7px 0;border:2px solid #111;border-radius:3px;font:15px var(--hand);background:transparent}
+.seg button.on{background:#111;color:var(--acid)}
+.pads{display:flex;gap:12px}
+.pad{user-select:none;touch-action:none;flex:1;height:92px;border-radius:8px;background:linear-gradient(#3A3835,#1E1D1B);box-shadow:0 5px 0 #000,inset 0 1px 0 rgba(255,255,255,.08);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;color:#EDE7DA;transition:transform .06s,box-shadow .06s}
+.pad b{font:400 12px var(--display);letter-spacing:1.5px;color:#8F897E}
+.pad span{font:17px var(--hand)}
+.pad.p1 span{color:var(--acid)}
+.pad.down{transform:translateY(4px);box-shadow:0 1px 0 #000,0 0 22px rgba(216,255,62,.55);background:linear-gradient(#4A4842,#2A2926)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:8px 14px;border-radius:3px;border:2px solid #111;font:15px var(--hand);background:transparent}
+.btn.fill{background:#111;color:var(--acid)}
+.btn.acid{background:var(--acid);color:#111}
+.btn.sm{padding:4px 10px;font-size:13px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.btn.on{background:var(--yellow)}
+.log{font:12px/1.7 var(--mono);color:var(--ink-2);background:#fff;border:2px solid #111;border-radius:3px;padding:10px;height:150px;overflow:auto}
+.log b{color:var(--rec);font-weight:600}
+.notes{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:22px}
+.note{background:var(--paper);padding:16px 18px;border-radius:2px;position:relative;box-shadow:0 10px 24px rgba(0,0,0,.3)}
+.note:nth-child(1){transform:rotate(-.8deg)}.note:nth-child(2){transform:rotate(.6deg);background:#FFF6C9}.note:nth-child(3){transform:rotate(-.4deg)}
+.note h4{margin:0 0 8px;font:400 18px var(--display);letter-spacing:1px}
+.note ul{margin:0;padding-left:18px;font:15px/1.8 var(--hand)}
+.gaff{position:absolute;width:86px;height:24px;background:rgba(30,29,27,.92);top:-10px;left:calc(50% - 43px);transform:rotate(-3deg);
+  clip-path:polygon(0 10%,4% 0,8% 12%,92% 0,96% 10%,100% 0,100% 90%,96% 100%,92% 88%,8% 100%,4% 90%,0 100%)}
+
+/* ---------- the book ---------- */
+.book{position:relative;width:1260px;max-width:100%;height:820px;margin:0 auto;background:var(--black);border-radius:16px;padding:52px 70px 18px 18px;box-shadow:0 30px 60px rgba(0,0,0,.55),inset 0 0 0 1px #2C2A27}
+.book-top{position:absolute;left:24px;right:24px;top:12px;height:30px;display:flex;align-items:center;gap:14px;color:#BDB6A8;font-size:12px}
+.book-top .wordmark b{font-size:22px}
+.book-top .st{display:flex;align-items:center;gap:6px;font:400 12px var(--display);letter-spacing:1px;color:#D6CFC1}
+.book-top .st i{width:8px;height:8px;border-radius:50%;background:#3BB273}
+.book-top .st i.off{background:#5A5650}
+.book-top .wc{margin-left:auto;display:flex;gap:16px;color:#8F897E}
+.book-top .first{margin-left:auto}
+.stk{position:absolute;z-index:3;font:400 13px/1 var(--display);letter-spacing:1px;padding:6px 9px 5px;border-radius:3px;box-shadow:0 3px 6px rgba(0,0,0,.35)}
+.spread{display:none;height:100%;grid-template-columns:1fr 1fr;position:relative;border-radius:4px;overflow:hidden;box-shadow:0 0 0 1px #000}
+.spread.on{display:grid}
+.spread::before{content:"";position:absolute;left:calc(50% - 26px);top:0;bottom:0;width:52px;z-index:2;pointer-events:none;
+  background:linear-gradient(90deg,transparent,rgba(0,0,0,.16) 45%,rgba(0,0,0,.28) 50%,rgba(0,0,0,.16) 55%,transparent)}
+.pg{position:relative;padding:26px 34px 24px 72px;overflow:auto;background-color:var(--paper);
+  background-image:linear-gradient(90deg,transparent 54px,var(--margin) 54px 56px,transparent 56px),repeating-linear-gradient(180deg,transparent 0 31px,var(--rule) 31px 32px);background-position:0 0,0 14px}
+.pg.r{padding:26px 30px 24px 40px;background-image:repeating-linear-gradient(180deg,transparent 0 31px,var(--rule) 31px 32px);background-position:0 14px}
+.pg.dots{background-image:radial-gradient(circle,#C9C1AE 1px,transparent 1.3px);background-size:24px 24px}
+.pg.kraft{background-color:#E6DAC2}
+.h-date{display:flex;align-items:flex-end;gap:12px;margin-bottom:8px}
+.h-date .d{font:400 64px/0.9 var(--display);letter-spacing:1px}
+.h-date .w{font:400 22px/1 var(--display);color:var(--rec);transform:rotate(-6deg);margin-bottom:6px}
+.h-date .t{font:18px var(--hand);color:var(--ink-2);margin-bottom:4px}
+.pg h2{font:400 34px/1.1 var(--display);letter-spacing:1px;margin:0 0 4px}
+.pg h2 .cn{font-family:var(--cn);letter-spacing:0;font-size:30px;margin-left:8px}
+.pg .sub{font:16px/32px var(--hand);color:var(--ink-2);margin:0}
+.hl{background:linear-gradient(100deg,transparent 2%,rgba(216,255,62,.9) 4%,rgba(216,255,62,.85) 96%,transparent 98%);padding:0 4px}
+.entry{position:relative;font:17px/32px var(--hand);margin:0}
+.entry .tm{position:absolute;left:-60px;width:50px;text-align:right;font:13px/32px var(--mono);color:var(--margin)}
+.entry .meta{display:flex;align-items:center;gap:8px;height:32px;font:12px var(--ui);color:var(--ink-3)}
+.entry .txt{white-space:pre-wrap}
+.tag{font:400 11px/1 var(--display);letter-spacing:1px;padding:4px 6px 3px;border-radius:2px;transform:rotate(-3deg);display:inline-block}
+.tag.BARS{background:var(--acid);color:#111}.tag.CLEAN{background:var(--blue);color:#fff}.tag.RAW{background:#111;color:#fff}.tag.CUT{background:var(--rec);color:#fff}
+.cas{display:inline-flex;align-items:center;gap:5px;height:20px;padding:0 7px;border-radius:3px;background:#111;color:var(--acid);font:400 11px var(--display);letter-spacing:1px}
+.cas.on{background:var(--acid);color:#111}
+.cas[disabled]{background:#CFC7B6;color:#8F897E;cursor:not-allowed}
+.cas::before{content:"";width:12px;height:8px;border-radius:2px;border:1.5px solid currentColor;background:radial-gradient(circle at 30% 50%,currentColor 1.4px,transparent 1.6px),radial-gradient(circle at 70% 50%,currentColor 1.4px,transparent 1.6px)}
+.polaroid{position:relative;background:#fff;padding:12px 12px 40px;box-shadow:0 12px 26px rgba(0,0,0,.25);display:inline-block}
+.polaroid .cap{position:absolute;left:0;right:0;bottom:8px;text-align:center;font:18px var(--marker)}
+.sticky{position:relative;background:var(--acid);padding:14px 16px;font:16px/1.75 var(--hand);box-shadow:0 10px 20px rgba(0,0,0,.18)}
+.big{font:400 54px/1 var(--display);letter-spacing:1px}
+.big small{font-size:18px;margin-left:4px}
+.redbox{position:relative;border:3px solid var(--rec);border-radius:14px 22px 16px 20px/20px 14px 22px 16px;padding:10px 14px;font:16px/1.7 var(--hand);color:#2A1A17;transform:rotate(-.6deg)}
+.stamp{display:inline-flex;align-items:center;justify-content:center;font:400 18px var(--display);letter-spacing:2px;padding:10px 18px;border:3px solid #111;border-radius:4px;transform:rotate(-2deg);background:transparent;color:#111}
+.stamp.fill{background:#111;color:var(--acid)}
+.stamp[disabled]{opacity:.35;cursor:not-allowed}
+
+/* index tabs = gaffer tape */
+.tabs{position:absolute;right:0;top:64px;display:flex;flex-direction:column;gap:8px;z-index:4}
+.tabs button{position:relative;width:62px;padding:12px 0 12px 10px;background:#2A2826;color:#CFC8BA;text-align:left;
+  clip-path:polygon(0 0,100% 4%,96% 50%,100% 96%,0 100%);font:400 15px/1 var(--display);letter-spacing:1px}
+.tabs button span{display:block;font:12px/1.4 var(--hand);letter-spacing:0;color:#9C968B;margin-top:4px}
+.tabs button.on{background:var(--acid);color:#111;width:68px}
+.tabs button.on span{color:#333}
+.tabs button:hover:not(.on){background:#383532}
+
+/* device (realistic, as pad bank) */
+.hw{position:relative;width:640px;height:308px;border-radius:40px;background:linear-gradient(180deg,#E7E8E8 0%,#DADBDB 55%,#CBCCCD 100%);box-shadow:inset 0 2px 1px rgba(255,255,255,.95),inset 0 -4px 8px rgba(0,0,0,.10),0 0 0 2px #CACBCC,0 3px 0 3px #B8B9BA,0 30px 40px -14px rgba(0,0,0,.35)}
+.hw-tray{position:absolute;left:46px;top:52px;width:394px;height:204px;border-radius:18px;background:linear-gradient(180deg,#CCCDCE,#C2C3C4);box-shadow:inset 0 2px 6px rgba(0,0,0,.20),inset 0 -1px 0 rgba(255,255,255,.6);padding:9px;display:grid;grid-template-columns:repeat(4,1fr);grid-template-rows:1fr 1fr;gap:6px}
+.capk{position:relative;border-radius:9px;background:linear-gradient(180deg,rgba(255,255,255,.55),rgba(196,197,198,.65));box-shadow:inset 0 0 0 1px rgba(255,255,255,.75),inset 0 0 7px rgba(0,0,0,.14),0 1px 2px rgba(0,0,0,.16);cursor:pointer;text-align:left;display:block}
+.capk .face{position:absolute;inset:7px;border-radius:5px;background:linear-gradient(180deg,#EBEBEB,#DFDFDF);box-shadow:inset 0 0 0 1px rgba(0,0,0,.06);padding:6px 7px;display:flex;flex-direction:column;justify-content:space-between;transition:transform .08s}
+.capk:hover .face{transform:translateY(1px)}
+.capk .n{font:400 10px var(--display);letter-spacing:1px;color:#9A948C}
+.capk .a{font:14px/1.2 var(--hand);color:#222}
+.capk.voice{box-shadow:inset 0 0 0 1px rgba(255,255,255,.75),0 0 0 2px var(--acid),0 0 14px rgba(200,255,40,.75)}
+.capk.studio{box-shadow:inset 0 0 0 1px rgba(255,255,255,.75),0 0 0 2px var(--blue),0 0 12px rgba(77,163,255,.55)}
+.capk.sel .face{background:#111}.capk.sel .a{color:var(--acid)}.capk.sel .n{color:#8F897E}
+.capk .draft{position:absolute;right:10px;top:10px;width:7px;height:7px;border-radius:50%;background:var(--rec);display:none;z-index:1}
+.capk.changed .draft{display:block}
+.hw-knob{position:absolute;left:460px;top:69px;width:124px;height:124px;border-radius:50%;cursor:pointer;
+  background:repeating-radial-gradient(circle at 50% 50%,rgba(0,0,0,0) 0 1px,rgba(0,0,0,.03) 1px 2px),conic-gradient(from 20deg,#F5F5F6,#D0D1D2 12%,#F2F2F3 25%,#CDCECF 38%,#F5F5F6 50%,#D0D1D2 62%,#F2F2F3 75%,#CDCECF 88%,#F5F5F6);
+  box-shadow:0 0 0 1.5px #9C9D9E,0 0 0 3px #DADBDB,0 7px 12px rgba(0,0,0,.20)}
+.hw-knob.sel{box-shadow:0 0 0 1.5px #9C9D9E,0 0 0 5px #111,0 7px 12px rgba(0,0,0,.2)}
+.hw-leds{position:absolute;left:472px;top:222px;display:flex;gap:16px}
+.hw-leds i{width:9px;height:9px;border-radius:50%;background:#E3E3E4;box-shadow:inset 0 1px 1px rgba(0,0,0,.14);transition:all .2s}
+.hw.rec .hw-leds i{background:var(--rec);box-shadow:0 0 8px 2px rgba(255,59,47,.6)}
+.hw-mic{position:absolute;left:519px;top:252px;width:6px;height:6px;border-radius:50%;background:#1E1E1E}
+
+/* sticker sheet */
+.sheet{background:#fff;border-radius:6px;padding:12px;box-shadow:0 8px 18px rgba(0,0,0,.15);margin-top:10px}
+.sheet .cat{font:400 13px var(--display);letter-spacing:1px;color:var(--ink-3);margin:8px 0 6px}
+.sheet .row{display:flex;flex-wrap:wrap;gap:7px}
+.sk{font:15px var(--hand);padding:5px 10px;border-radius:14px;border:2px dashed #CFC7B6;background:#FBF8F0}
+.sk.voice{border-color:var(--acid-2)}.sk.studio{border-color:var(--blue)}
+.sk.on{background:#111;color:var(--acid);border-style:solid;border-color:#111;transform:rotate(-2deg)}
+
+/* flow page */
+.flows{display:flex;flex-direction:column;gap:12px;margin-top:8px}
+.flow{display:flex;align-items:center;gap:14px;text-align:left;padding:10px 14px;background:#fff;border-radius:4px;box-shadow:0 4px 10px rgba(0,0,0,.08);border:2px solid transparent}
+.flow:nth-child(odd){transform:rotate(-.6deg)}.flow:nth-child(even){transform:rotate(.5deg)}
+.flow .nm{font:400 26px/1 var(--display);letter-spacing:1px;min-width:92px}
+.flow .ds{font:15px/1.5 var(--hand);color:var(--ink-2)}
+.flow .ds b{font-weight:400;color:var(--ink)}
+.flow.on{border-color:#111;background:var(--acid)}
+.bars{font:18px/32px var(--hand);margin:0;padding:0;list-style:none;counter-reset:b}
+.bars li{counter-increment:b;position:relative}
+.bars li::before{content:counter(b,decimal-leading-zero);position:absolute;left:-44px;font:400 14px/32px var(--display);color:var(--rec)}
+.edit{font:17px/32px var(--hand);white-space:pre-wrap}
+.edit .x{color:#9A948C;text-decoration:line-through;text-decoration-color:#111;text-decoration-thickness:3px}
+.edit .add{color:var(--rec);font-family:var(--hand)}
+.edit .br{color:var(--rec);font:400 15px var(--display);margin:0 2px}
+.chk{display:grid;grid-template-columns:18px 1fr;column-gap:12px;align-items:start;font:16px/32px var(--hand);cursor:pointer;text-align:left;width:100%}
+.chk::before{content:"";flex:none;width:18px;height:18px;margin-top:7px;border:2.5px solid #111;border-radius:3px 5px 3px 4px;background:transparent}
+.chk.on::before{background:linear-gradient(135deg,transparent 45%,#111 45% 58%,transparent 58%),var(--acid)}
+.chk small{grid-column:2;display:block;font:12px/1.4 var(--ui);color:var(--ink-3);margin:-4px 0 6px}
+.onair{display:flex;align-items:center;gap:18px;cursor:pointer;user-select:none}
+.onair .box{font:400 30px/1 var(--display);letter-spacing:3px;padding:12px 20px;border-radius:6px;background:#2A2826;color:#5A5650;border:3px solid #111;transition:all .2s}
+.onair.on .box{background:var(--rec);color:#fff;box-shadow:0 0 28px rgba(255,59,47,.7)}
+.meter{height:10px;background:#E1D9C6;border:2px solid #111;border-radius:2px;overflow:hidden;width:220px}
+.meter i{display:block;height:100%;width:0;background:var(--acid);transition:width .1s}
+.route{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:10px 0;font:16px var(--hand)}
+.route .n{padding:4px 10px;border:2px solid #111;border-radius:12px 8px 14px 9px/9px 14px 8px 12px;background:#fff}
+.route .n.hot{background:var(--acid)}
+.route .ar{font:400 20px var(--display)}
+.cal{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;margin-top:10px;text-align:center}
+.cal .h{font:400 12px var(--display);letter-spacing:1px;color:var(--ink-3)}
+.cal .d{position:relative;height:44px;display:grid;place-items:center;font:400 18px var(--display);color:var(--ink-2);border-radius:50%;cursor:pointer}
+.cal .d.has::after{content:"";position:absolute;bottom:6px;width:6px;height:6px;border-radius:50%;background:var(--ink)}
+.cal .d.today{color:#111}
+.cal .d.today::before{content:"";position:absolute;inset:3px 6px;border:3px solid var(--rec);border-radius:48% 52% 45% 55%/55% 45% 52% 48%;transform:rotate(-8deg)}
+.cal .d.sel{background:var(--acid)}
+.cal .d.empty{visibility:hidden}
+table.voc{width:100%;border-collapse:collapse;font:17px/32px var(--hand)}
+table.voc td{padding:0;height:32px}
+table.voc td:first-child{color:var(--ink-3);text-decoration:line-through;text-decoration-color:var(--rec);text-decoration-thickness:2px}
+table.voc td.n{font:400 13px var(--display);color:var(--ink-3);text-align:right}
+
+/* spec */
+.sw{display:grid;grid-template-columns:repeat(6,1fr);gap:10px}
+.sw div{height:96px;padding:10px;display:flex;flex-direction:column;justify-content:flex-end;font:12px var(--ui);border-radius:4px}
+.sw b{font:400 15px var(--display);letter-spacing:1px}
+.spec-grid{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:18px}
+.card{background:var(--paper);border-radius:3px;padding:18px 20px;position:relative}
+.card h3{margin:0 0 10px;font:400 22px var(--display);letter-spacing:1px}
+.frow{display:flex;align-items:baseline;gap:16px;padding:8px 0;border-top:1px dashed #CFC7B6}
+.frow code{width:170px;flex:none;font:12px var(--mono);color:var(--ink-3)}
+.caps-demo{display:flex;flex-direction:column;gap:14px;align-items:flex-start;padding:22px;border-radius:4px;background:linear-gradient(135deg,#55666B,#2A2A33)}
+.caps-demo .cap-wrap{position:relative;left:auto;bottom:auto;transform:rotate(-1deg);opacity:1}
+
+/* ===================== v0.4 GRAFFITI 层 ===================== */
+.piece{font-family:var(--wet)!important;color:var(--acid)!important;-webkit-text-stroke:2px #111;paint-order:stroke fill;
+  text-shadow:3px 3px 0 #111,6px 6px 0 var(--pink),0 0 26px rgba(216,255,62,.45)!important;letter-spacing:2px!important;display:inline-block;position:relative}
+.wordmark .piece{font-size:30px!important}
+.book-top .wordmark .piece{font-size:28px!important}
+.gtag{font-family:var(--gtag);font-weight:400;letter-spacing:.5px}
+.brush{font-family:var(--brush);font-weight:400}
+.vtitle h2{font-family:var(--spray)!important;font-size:44px!important;color:var(--acid)!important;text-shadow:0 0 22px rgba(216,255,62,.55),0 0 3px rgba(216,255,62,.9);position:relative;display:inline-block}
+.pg{isolation:isolate}
+.pg h2{position:relative;display:inline-block;font:400 48px/1 var(--spray)!important;letter-spacing:1px;margin:0 0 10px!important;color:#111;text-shadow:0 0 1px #111,0 0 16px rgba(0,0,0,.22)}
+.pg h2::before{content:"";position:absolute;left:-22px;top:-12px;right:-30px;height:76px;z-index:-1;border-radius:50%;
+  background:radial-gradient(closest-side,rgba(216,255,62,.95),rgba(216,255,62,.5) 55%,rgba(216,255,62,.12) 80%,transparent);filter:blur(3px)}
+.pg h2 .cn{font:400 40px/1 var(--brush)!important;color:var(--rec)!important;letter-spacing:0!important;margin-left:12px!important;display:inline-block;transform:rotate(-7deg) translateY(-6px);text-shadow:none}
+.h-date{position:relative;isolation:isolate}
+.h-date .d{font-family:var(--spray)!important;font-size:66px!important}
+.h-date .t{white-space:nowrap;font-size:16px!important}
+.h-date::before{content:"";position:absolute;left:-26px;top:-16px;width:270px;height:96px;z-index:-1;border-radius:50%;background:radial-gradient(closest-side,rgba(255,126,182,.85),rgba(255,126,182,.35) 60%,transparent);filter:blur(4px)}
+.h-date .w{font:400 36px/1 var(--brush)!important;transform:rotate(-10deg)!important}
+.dr{position:absolute;top:calc(100% - 6px);width:var(--w);height:var(--h);background:var(--c);border-radius:0 0 999px 999px;animation:drip 2.2s cubic-bezier(.3,.7,.4,1) both;pointer-events:none}
+.dr::after{content:"";position:absolute;bottom:-3px;left:50%;transform:translateX(-50%);width:calc(var(--w) + 3px);height:calc(var(--w) + 3px);border-radius:50%;background:var(--c)}
+@keyframes drip{from{height:0}to{height:var(--h)}}
+.sp{position:absolute;inset:0;pointer-events:none;z-index:1}
+.splat{position:absolute;transform:translate(-50%,-50%);filter:url(#rough)}
+.mist{position:absolute;border-radius:50%;background:radial-gradient(closest-side,var(--c),transparent);filter:blur(7px);pointer-events:none}
+.book{padding-bottom:44px!important;overflow:visible}
+.cover-tags{position:absolute;left:36px;right:120px;bottom:4px;display:flex;align-items:center;gap:26px;z-index:3;white-space:nowrap}
+.cover-tags .gtag{font-size:24px;color:#F3EEE2;transform:rotate(-2deg);text-shadow:0 0 10px rgba(255,255,255,.25)}
+.cover-tags .brush{font-size:30px;color:var(--pink);transform:rotate(4deg)}
+.tapebox{position:relative;isolation:isolate}
+.cap-wrap[data-state=rec] .tapebox{filter:drop-shadow(0 0 14px rgba(216,255,62,.5))}
+.cap-wrap:not([data-state=rec]) .tapebox>.dr{display:none}
+.burst{position:absolute;inset:0;z-index:-1;pointer-events:none}
+.burst svg{position:absolute;overflow:visible;transform:translate(-50%,-50%) scale(.15);animation:burst .4s cubic-bezier(.2,.9,.3,1.3) forwards}
+@keyframes burst{to{transform:translate(-50%,-50%) scale(1)}}
+.sim h3,.note h4{font-family:var(--spray)!important}
+.big.wet{font-family:var(--wet)!important}
+.onair.on .box{font-family:var(--spray)}
+.vtabs button.on{font-family:var(--spray)}
+.g-demo{display:flex;flex-wrap:wrap;gap:30px;align-items:center;padding:22px;background:#141414;border-radius:4px;position:relative;overflow:hidden;min-height:170px}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><filter id="rough" x="-20%" y="-20%" width="140%" height="140%"><feTurbulence type="fractalNoise" baseFrequency=".85" numOctaves="2" seed="7" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="4"/></filter></svg>
+
+<div class="bar">
+  <div class="wordmark"><b class="piece" data-drip="#D8FF3E|4|18">BABEAT</b><span class="wm">STUDIO</span><small>BLACKBOOK v0.4 · GRAFFITI 版 · 日记本 × Hip-hop</small></div>
+  <div class="vtabs" id="vtabs"><button data-v="desk" class="on">01 ON AIR 桌面</button><button data-v="book">02 BLACKBOOK 本子</button><button data-v="spec">03 STYLE 设计语言</button></div>
+</div>
+
+<!-- ============ 01 DESKTOP ============ -->
+<section class="view on" id="v-desk">
+  <div class="vtitle"><h2 data-drip="#D8FF3E|3|20">ON AIR</h2><p>按住 KEY1 开麦，松开就把这段 bars 塞进光标处。电脑键盘的触发键在原型里用右 Ctrl 模拟；点右下角 B 图标看托盘状态。</p></div>
+  <div class="desk-row">
+    <div class="desktop" id="desktop">
+      <div class="win2"><b>微信</b><div class="ln"></div><div class="ln" style="width:70%"></div><div class="ln" style="width:85%"></div><div class="ln" style="width:50%"></div></div>
+      <div class="win">
+        <div class="win-bar"><span style="width:14px;height:14px;border-radius:3px;background:#2B579A;display:inline-block"></span>口播稿-第12期.docx — 文档<div class="dots"><span>—</span><span>▢</span><span>✕</span></div></div>
+        <div class="doc"><h4>第 12 期 · 为什么我自己做了一个语音键盘</h4><span id="docBody">开场：</span><span class="caret"></span></div>
+      </div>
+      <div class="cap-wrap" id="cap" data-state="idle">
+        <div class="lyric" id="lyric"></div>
+        <div class="tapebox" id="tapebox" data-drip="#D8FF3E|4|16"><div class="tape">
+          <span class="cap-sticker" id="capTag">CLEAN</span>
+          <span class="rec">REC</span>
+          <div class="eq" id="eq"></div>
+          <span class="tm" id="tm">00:00</span>
+          <span class="vinyl"></span>
+          <span class="cap-msg" id="capMsg"></span>
+        </div></div>
+        <div class="cap-hint" id="hint">按住说 · 松开就塞进去</div>
+      </div>
+      <div class="taskbar">
+        <div class="app" style="display:grid;place-items:center;color:#2B579A;font-weight:700">⊞</div><div class="app" style="background:#2B579A"></div><div class="app" style="background:#07C160"></div><div class="app" style="background:#2D8CFF"></div>
+        <div class="tray"><span>中</span><span>🔊</span><span class="tray-icon" id="trayIcon" data-s="ready">B<i></i></span><span>21:08</span></div>
+      </div>
+    </div>
+    <aside class="sim noise">
+      <h3>DEMO 控制台</h3>
+      <div><div class="lbl">触发方式</div><div class="seg" id="modeSeg"><button data-m="smart" class="on">智能</button><button data-m="hold">按住说</button><button data-m="toggle">按一下切换</button></div>
+        <div class="lbl" id="modeDesc" style="margin:6px 0 0">按住 = 按住说；快速点一下 = 一直录，再点一下收工</div></div>
+      <div><div class="lbl">KEY1 的 FLOW</div><div class="seg" id="flowSeg"><button data-s="raw">RAW 原话</button><button data-s="clean" class="on">CLEAN 润色</button><button data-s="bars">BARS 口播</button></div></div>
+      <div class="pads"><div class="pad p1" id="k1"><b>PAD 1</b><span>开麦说话</span></div><div class="pad" id="k2"><b>PAD 2</b><span>BARS 口播稿</span></div></div>
+      <div class="two"><button class="btn" id="escBtn">Esc 作废</button><button class="btn" id="clearBtn">清空文档</button><button class="btn sm" id="simFocus">模拟：窗口被切走</button><button class="btn sm" id="simMic">模拟：麦克风掉线</button></div>
+      <div><div class="lbl">状态机日志</div><div class="log" id="log"></div></div>
+    </aside>
+  </div>
+  <div class="notes">
+    <div class="note noise"><div class="gaff"></div><h4>TAPE 胶带条</h4><ul><li>底部居中、永远在最上层、<b>不抢焦点</b></li><li>录音时上方是一行横线歌词纸，口头禅被黑马克笔划掉</li><li>REC → 黑胶转圈（改稿）→ 荧光色"塞进去了"→ 1.8 秒消失</li></ul></div>
+    <div class="note noise"><div class="gaff"></div><h4>TRIGGER 触发</h4><ul><li>按下即开麦（模型常驻 + 300 ms 预录），开头不丢字</li><li>智能：按住超过 350 ms 算按住说；更短算点按，一直录</li><li>开始一声底鼓 KICK，结束一声军鼓 SNARE（可关）</li></ul></div>
+    <div class="note noise"><div class="gaff"></div><h4>DROP 上屏</h4><ul><li>粘贴上屏，原剪贴板自动还原，不进 Win+V 历史</li><li>窗口被切走：不乱贴，改为复制并黄胶带提示</li><li>PAD 4「再贴一次」随时补贴最近一段</li></ul></div>
+  </div>
+</section>
+
+<!-- ============ 02 BOOK ============ -->
+<section class="view" id="v-book">
+  <div class="vtitle"><h2 data-drip="#D8FF3E|3|20">BLACKBOOK</h2><p>主窗口就是一本摊开的黑皮本：左页记录，右页拼贴；右侧黑胶带是书签导航。关闭 = 合上放进托盘。</p></div>
+  <div class="book">
+    <div class="book-top">
+      <div class="wordmark"><b class="piece" data-drip="#D8FF3E|5|22">BABEAT</b><span class="wm">STUDIO</span></div>
+      <span class="st first"><i></i>ENGINE READY</span>
+      <span class="st"><i></i>USB</span>
+      <span class="st"><i class="off" id="liveDot"></i><span id="liveTop">LIVE OFF</span></span>
+      <span class="wc"><span>—</span><span>▢</span><span title="合上本子，放进托盘">✕</span></span>
+    </div>
+    <i class="mist" style="--c:rgba(255,126,182,.7);left:-30px;top:-30px;width:300px;height:120px"></i>
+    <i class="mist" style="--c:rgba(216,255,62,.55);right:30px;bottom:-30px;width:340px;height:110px"></i>
+    <div class="sp" data-splat="#D8FF3E|16|1.5|30|110"></div>
+    <div class="sp" data-splat="#FF7EB6|12|99|58|90"></div>
+    <div class="sp" data-splat="#F3EEE2|10|62|1|70"></div>
+    <div class="cover-tags"><span class="gtag">BBT on the mic</span><span class="brush">嘴替</span><span class="gtag" style="color:var(--acid)">no typing club</span><span class="brush" style="color:#F3EEE2;font-size:24px">说比打快</span><span class="gtag" style="color:var(--pink);font-size:20px">since 2026</span></div>
+    <span class="stk" style="left:290px;top:6px;background:var(--acid);color:#111;transform:rotate(-6deg)">100% VOICE</span>
+    <span class="stk" style="right:6px;bottom:26px;background:#fff;color:#111;transform:rotate(-7deg)">NO TYPING</span>
+
+    <nav class="tabs" id="tabs">
+      <button data-t="today" class="on">TODAY<span>今天</span></button>
+      <button data-t="tapes">TAPES<span>往日</span></button>
+      <button data-t="flow">FLOW<span>笔法</span></button>
+      <button data-t="pads">PADS<span>键盘</span></button>
+      <button data-t="words">WORDS<span>词库</span></button>
+      <button data-t="live">LIVE<span>会议</span></button>
+      <button data-t="rules">RULES<span>设置</span></button>
+    </nav>
+
+    <!-- TODAY -->
+    <div class="spread on" id="s-today">
+      <div class="pg noise">
+        <div class="h-date"><span class="d">12.21</span><span class="w">MON</span><span class="t">今天 · 多云 · 写第 12 期</span></div>
+        <p class="sub">今天说了 <span class="hl">3,214 个字</span>，写了 2 篇稿子。 <span class="gtag" style="font-size:22px;color:var(--rec);display:inline-block;transform:rotate(-4deg)">keep it real</span></p>
+        <div id="todayList"></div>
+      </div>
+      <div class="pg r dots noise">
+        <div class="sp" data-splat="#D8FF3E|14|92|86|120"></div><div class="sp" data-splat="#111|9|8|96|60"></div>
+        <div class="redbox" id="osWarn" style="margin-bottom:22px">⚠ 键盘还在 <b>macOS 模式</b>，复制粘贴会变成 Win 组合键。<br><button class="btn sm fill" data-fixos style="margin-top:4px">改成 Windows 模式</button></div>
+        <div style="display:flex;gap:22px;align-items:flex-start">
+          <div class="polaroid" style="transform:rotate(-3deg)"><div class="gaff" style="left:20px;transform:rotate(-14deg)"></div><div class="hw" id="hwToday" style="zoom:.46"></div><div class="cap">HOLD PAD 1 · 按住说</div></div>
+          <div class="sticky" style="transform:rotate(3deg);width:170px;margin-top:10px"><b>状态</b><br>引擎醒着 ✓<br>键盘在 USB 上 ✓<br>蓝牙备用 ✓<br><span id="liveSticky">会议麦克风 OFF</span></div>
+        </div>
+        <div style="display:flex;gap:28px;margin-top:28px;align-items:flex-end">
+          <div><div class="big">46<small>MIN</small></div><div style="font:15px var(--hand);color:var(--ink-2)">今天少打了 46 分钟字</div></div>
+          <div style="transform:rotate(-4deg)"><div class="big wet" style="color:var(--rec)">12<small>DAYS</small></div><div style="font:15px var(--hand);color:var(--ink-2)">连续开麦 12 天</div></div>
+          <div><div class="big">0.38<small>S</small></div><div style="font:15px var(--hand);color:var(--ink-2)">松开到上屏</div></div>
+        </div>
+        <p style="margin:24px 0 0;transform:rotate(-2.5deg)"><span class="gtag" style="font-size:26px">tip:</span> <span class="brush" style="font-size:28px;color:var(--rec)">点一下 PAD 1，一口气说完一整篇 →</span></p>
+      </div>
+    </div>
+
+    <!-- TAPES -->
+    <div class="spread" id="s-tapes">
+      <div class="pg noise">
+        <div class="sp" data-splat="#D8FF3E|12|88|90|110"></div>
+        <h2 data-drip="#111|3|20">TAPES<span class="cn">往日</span></h2>
+        <p class="sub">文字一直留着；录音（磁带）只留 1 天，过期就消磁。</p>
+        <div style="font:400 22px var(--display);letter-spacing:1px;margin-top:6px">DEC 2026</div>
+        <div class="cal" id="cal"></div>
+        <p class="sub" style="margin-top:8px">⌕ 找一句话…</p>
+      </div>
+      <div class="pg r noise" style="padding-left:78px">
+        <div class="h-date"><span class="d" id="tapeDay" style="font-size:44px">12.21</span><span class="w" id="tapeW">MON</span></div>
+        <div id="tapeList"></div>
+      </div>
+    </div>
+
+    <!-- FLOW -->
+    <div class="spread" id="s-flow">
+      <div class="pg noise">
+        <h2 data-drip="#111|2|24">FLOW<span class="cn">笔法</span></h2>
+        <p class="sub">说完之后用哪支笔改。每种笔法都能贴到一个键上。</p>
+        <div class="flows" id="flows"></div>
+      </div>
+      <div class="pg r noise">
+        <div class="sp" data-splat="#FF3B2F|12|94|92|90"></div>
+        <div style="display:flex;align-items:center;gap:10px"><span class="tag BARS" id="flowTag" style="font-size:16px">BARS</span><span style="font:20px var(--hand)" id="flowName">口播稿 · 贴在 PAD 2</span></div>
+        <div class="seg" style="margin:12px 0 4px;max-width:360px" id="strength"><button>轻 · 只划口头禅</button><button class="on">中 · 理顺</button><button>重 · 重写</button></div>
+        <div style="font:400 14px var(--display);letter-spacing:1px;color:var(--ink-3);margin-top:12px">你说的（马克笔改过）</div>
+        <div class="edit" id="flowEdit"></div>
+        <div style="font:400 14px var(--display);letter-spacing:1px;color:var(--ink-3);margin-top:12px">出来的</div>
+        <div id="flowOut" style="padding-left:44px"></div>
+        <div style="display:flex;gap:10px;margin-top:16px;align-items:center;flex-wrap:wrap"><span class="tag RAW">POWERED BY DEEPSEEK</span><span style="font:14px var(--hand);color:var(--ink-2)">deepseek-chat · 边改边出字 · 20 秒没回就直接贴原话</span></div>
+      </div>
+    </div>
+
+    <!-- PADS -->
+    <div class="spread" id="s-pads">
+      <div class="pg dots noise" style="padding-left:34px">
+        <h2 data-drip="#111|3|18">PADS<span class="cn">键盘</span></h2>
+        <p class="sub">这块键盘就是你的打击垫。点 PAD 或旋钮，在右页贴上动作。</p>
+        <div style="display:grid;place-items:center;margin:16px 0 10px"><div class="hw" id="hwPads" style="zoom:.78"></div></div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;font:14px var(--hand);color:var(--ink-2)"><span><span class="tag BARS">ACID</span> 语音类（Studio 接管）</span><span><span class="tag CLEAN">BLUE</span> Studio 功能</span><span><span class="tag RAW">WHITE</span> 键盘原生</span></div>
+        <div style="font:14px var(--hand);color:var(--ink-3);margin-top:10px">USB ✓ · 蓝牙 ✓ · <span id="osChip" style="color:var(--rec)">macOS 模式</span> · 固件 BabeaT-1.3（含 F13–F24）· 电量 82%</div>
+      </div>
+      <div class="pg r kraft noise" style="background-image:none;display:flex;flex-direction:column">
+        <div style="font:400 13px var(--display);letter-spacing:1px;color:var(--ink-3)" id="insKey">PAD 1</div>
+        <div style="font:26px/1.2 var(--hand)" id="insName">开麦说话</div>
+        <div style="font:14px var(--hand);color:var(--ink-2)" id="insDesc"></div>
+        <div id="insExtra"></div>
+        <div class="sheet" id="sheet" style="overflow:auto;flex:1;min-height:0"></div>
+        <div style="display:flex;align-items:center;gap:12px;margin-top:14px">
+          <span id="syncText" style="font:14px var(--hand);color:var(--ink-2);flex:1">跟键盘是同步的 · 3 分钟前</span>
+          <button class="btn sm">从备份恢复</button>
+          <button class="stamp fill" id="syncBtn" disabled>SYNC</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- WORDS -->
+    <div class="spread" id="s-words">
+      <div class="pg noise">
+        <h2 data-drip="#111|2|22">WORDS<span class="cn">词库</span></h2>
+        <p class="sub">总听错的词，教它一次就记住。左边被红笔划掉的是听错的。</p>
+        <table class="voc">
+          <tr><td>扣得克斯</td><td>Codex</td><td class="n">×23</td></tr>
+          <tr><td>巴比特 / 白比特</td><td>BabeaT</td><td class="n">×41</td></tr>
+          <tr><td>一子输入</td><td>EasyInput</td><td class="n">×9</td></tr>
+          <tr><td>口播搞</td><td>口播稿</td><td class="n">×6</td></tr>
+          <tr><td>cloud 扣的</td><td>Claude Code</td><td class="n">×3</td></tr>
+        </table>
+        <p class="sub" style="color:var(--rec)">＋ 再加一个…</p>
+      </div>
+      <div class="pg r dots noise">
+        <div class="sp" data-splat="#FF7EB6|12|80|78|120"></div><div class="sp" data-splat="#D8FF3E|8|20|60|70"></div>
+        <div class="sticky" style="transform:rotate(-2deg);max-width:380px"><b>它发现了</b><br>你上屏后把「cloud 扣的」改成「Claude Code」已经 3 次了。<br><button class="btn sm fill" style="margin-top:6px">加进词库</button> <button class="btn sm">算了</button></div>
+        <div style="margin-top:34px;font:400 18px var(--display);letter-spacing:1px">HOT WORDS 热词</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
+          <span class="tag BARS" style="font-size:14px">口播</span><span class="tag RAW" style="font-size:14px;transform:rotate(4deg)">ESP32</span><span class="tag CLEAN" style="font-size:14px">分镜</span><span class="tag CUT" style="font-size:14px;transform:rotate(-6deg)">VB-CABLE</span><span class="tag BARS" style="font-size:14px;transform:rotate(3deg)">腾讯会议</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- LIVE -->
+    <div class="spread" id="s-live">
+      <div class="pg noise">
+        <div class="sp" data-splat="#FF3B2F|14|86|80|130"></div>
+        <h2 data-drip="#111|3|20">LIVE<span class="cn">会议</span></h2>
+        <p class="sub">键盘麦克风降噪后送进会议；喇叭还是你的蓝牙音箱。</p>
+        <div class="onair" id="onair" style="margin:14px 0 10px"><span class="box">ON AIR</span><div><div style="font:16px var(--hand)" id="liveTxt">点灯牌开播</div><div class="meter"><i id="lv"></i></div></div></div>
+        <div class="route"><span class="n hot">键盘麦克风</span><span class="ar">→</span><span class="n hot">Studio 降噪</span><span class="ar">→</span><span class="n">CABLE Output</span><span class="ar">→</span><span class="n">腾讯会议</span><span class="ar">→</span><span class="n">蓝牙音箱 🔊</span></div>
+        <p class="sub">开麦记笔记时（按 PAD 1），会议那头自动静音，松开就恢复。</p>
+      </div>
+      <div class="pg r noise">
+        <div style="font:400 18px var(--display);letter-spacing:1px">MIX 声音处理</div>
+        <button class="chk on">说话记笔记时，会议自动静音<small>开会时口述笔记，对方听不到</small></button>
+        <button class="chk on">PAD 8 = 会议静音<small>键盘灯变红 = 已静音</small></button>
+        <button class="chk on">降噪：标准<small>键盘敲击声、风扇声</small></button>
+        <button class="chk on">自动增益</button>
+        <button class="chk">回声消除<small>音箱声音进麦时再开</small></button>
+        <div style="font:400 18px var(--display);letter-spacing:1px;margin-top:10px">腾讯会议这样设</div>
+        <p class="sub">1. 麦克风选 <b>CABLE Output</b><br>2. 扬声器保持 <b>蓝牙音箱</b><br>3. <span style="color:var(--rec)">别选</span>音箱自带的麦克风 / 耳机，不然音箱会变成电话音质</p>
+      </div>
+    </div>
+
+    <!-- RULES -->
+    <div class="spread" id="s-rules">
+      <div class="pg noise">
+        <div class="sp" data-splat="#FF7EB6|12|90|84|110"></div>
+        <h2 data-drip="#111|2|20">RULES<span class="cn">本子的规矩</span></h2>
+        <button class="chk on">开机就把本子放进托盘</button>
+        <button class="chk on">点 ✕ 是合上本子，不是退出</button>
+        <button class="chk on">开麦 KICK，收工 SNARE（提示音）</button>
+        <button class="chk on">模型常驻，按下就能说（约 600 MB 内存）</button>
+        <button class="chk on">粘贴上屏，原剪贴板自动还原</button>
+        <button class="chk">上屏后自动回车<small>聊天软件里等于直接发出去，默认关</small></button>
+      </div>
+      <div class="pg r noise">
+        <div style="font:400 18px var(--display);letter-spacing:1px">TRIGGER 触发</div>
+        <div class="seg" style="max-width:380px;margin:6px 0 10px"><button class="on">智能</button><button>按住说</button><button>按一下切换</button></div>
+        <p class="sub">电脑键盘触发键：<b>右 Alt</b>（没带 EasyInput 时用）<br>一段最长：<b>30 分钟</b>（够说完一整期）</p>
+        <div style="font:400 18px var(--display);letter-spacing:1px;margin-top:12px">TAPES 磁带</div>
+        <p class="sub">录音留 <span class="hl">1 天</span>，之后自动消磁；文字一直留着。<br>今天的磁带：18 段 · 37 MB</p>
+        <div style="font:400 18px var(--display);letter-spacing:1px;margin-top:12px">ENGINE 识别</div>
+        <p class="sub">本地 SenseVoice + Zipformer，全程不上网；只有 FLOW 改稿才发给 DeepSeek。</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 03 SPEC ============ -->
+<section class="view" id="v-spec">
+  <div class="vtitle"><h2 data-drip="#D8FF3E|3|20">STYLE</h2><p>BLACKBOOK = 说唱歌手的歌词本 + 涂鸦黑皮本。日记本负责温度，Hip-hop 负责态度。</p></div>
+  <div class="sw">
+    <div style="background:var(--black);color:#fff;box-shadow:inset 0 0 0 1px #333"><b>#141414</b>黑皮封面</div>
+    <div style="background:var(--paper)"><b>#F3EEE2</b>歌词纸</div>
+    <div style="background:var(--acid)"><b>#D8FF3E</b>荧光 · 主色</div>
+    <div style="background:var(--rec);color:#fff"><b>#FF3B2F</b>REC / 红笔</div>
+    <div style="background:var(--blue);color:#fff"><b>#4DA3FF</b>Studio 功能</div>
+    <div style="background:var(--pink)"><b>#FF7EB6</b>贴纸点缀</div>
+  </div>
+  <div class="spec-grid">
+    <div class="card noise"><div class="gaff"></div><h3>TYPE 字体</h3>
+      <div class="frow"><code>Anton · 英文大标题</code><span style="font:400 30px var(--display);letter-spacing:1px">ON AIR · TAPES</span></div>
+      <div class="frow"><code>站酷庆科黄油体 · 中文标题</code><span style="font:28px var(--cn)">往日 · 笔法</span></div>
+      <div class="frow"><code>霞鹜文楷 · 正文手写</code><span style="font:18px var(--hand)">今天说了 3,214 个字</span></div>
+      <div class="frow"><code>Permanent Marker · 涂写</code><span style="font:20px var(--marker)">hold pad 1</span></div>
+      <div class="frow"><code>系统无衬线 · 小标签</code><span style="font:12px var(--ui);color:var(--ink-3)">录音保留 1 天</span></div>
+      <p style="font:13px var(--ui);color:var(--ink-3);margin:8px 0 0">四款都是开源免费字体，应用里直接打包，不依赖网络。</p></div>
+    <div class="card noise"><div class="gaff"></div><h3>ELEMENTS 元素语言</h3>
+      <ul style="font:16px/1.9 var(--hand);margin:0;padding-left:18px">
+        <li><b>每天一页</b>：横线纸 + 红色页边线，左边是时间，右边是你说的话</li>
+        <li><b>马克笔 = AI 改稿</b>：口头禅被黑马克笔划掉，新增处用红笔，分行用 //</li>
+        <li><b>荧光笔 = 重点</b>：数字、关键词、要你注意的事</li>
+        <li><b>黑胶带 = 导航 / 状态</b>：书签、悬浮条都是胶带</li>
+        <li><b>贴纸 = 标签</b>：RAW / CLEAN / BARS，键位动作也是贴纸</li>
+        <li><b>磁带 = 录音</b>，<b>打击垫 = 键盘</b>，<b>ON AIR 灯 = 会议</b></li>
+        <li><b>鼓点 = 提示音</b>：开麦 KICK、收工 SNARE</li>
+      </ul></div>
+  </div>
+  <div class="card noise" style="margin-top:18px"><div class="gaff"></div><h3>GRAFFITI 涂鸦层</h3>
+    <div class="g-demo">
+      <i class="mist" style="--c:rgba(255,126,182,.6);left:-20px;top:-20px;width:320px;height:140px"></i>
+      <div class="sp" data-splat="#D8FF3E|16|92|40|140"></div>
+      <span class="piece" style="font-size:56px" data-drip="#D8FF3E|5|26">BABEAT</span>
+      <span style="font:400 46px var(--spray);color:#F3EEE2;text-shadow:0 0 18px rgba(255,255,255,.35)">TAPES</span>
+      <span class="gtag" style="font-size:34px;color:var(--pink)">keep it real</span>
+      <span class="brush" style="font-size:44px;color:var(--rec)">嘴替</span>
+    </div>
+    <div class="spec-grid" style="margin-top:14px">
+      <ul style="font:15px/1.9 var(--hand);margin:0;padding-left:18px">
+        <li><b>Rubik Wet Paint</b>：品牌字标，自带滴落，叠黑描边 + 粉色立体投影 + 荧光喷雾晕</li>
+        <li><b>Rubik Spray Paint</b>：每页大标题，背后一团荧光喷雾</li>
+        <li><b>Sedgwick Ave Display</b>：英文签名 tag，封皮和空白处</li>
+        <li><b>志莽行书</b>：中文涂鸦字，标题旁边歪着写</li></ul>
+      <ul style="font:15px/1.9 var(--hand);margin:0;padding-left:18px">
+        <li><b>滴漆</b>：标题、字标、录音中的胶带条往下流</li>
+        <li><b>喷溅</b>：页角、封皮边缘；上屏成功时在胶带后炸开一团</li>
+        <li><b>喷雾晕</b>：标题背后、封皮角落，荧光 / 粉色</li>
+        <li><b>守住可读</b>：正文、按钮、记录一律清楚，涂鸦只在标题、封皮和留白</li></ul>
+    </div></div>
+  <div class="card noise" style="margin-top:18px"><h3>TAPE 悬浮条四种状态</h3>
+    <div class="caps-demo">
+      <div class="cap-wrap" data-state="rec"><div class="tape"><span class="cap-sticker">BARS</span><span class="rec">REC</span><div class="eq"><i style="height:8px"></i><i style="height:18px"></i><i style="height:11px"></i><i style="height:22px"></i><i style="height:6px"></i><i style="height:15px"></i><i style="height:20px"></i><i style="height:9px"></i><i style="height:13px"></i><i style="height:4px"></i><i style="height:17px"></i><i style="height:10px"></i></div><span class="tm">00:07</span></div></div>
+      <div class="cap-wrap" data-state="busy"><div class="tape"><span class="cap-sticker">BARS</span><span class="vinyl"></span><span class="cap-msg">DeepSeek 正在改稿…</span></div></div>
+      <div class="cap-wrap" data-state="done"><div class="tape"><span class="cap-sticker">DROP ✓</span><span class="cap-msg">塞进《口播稿-第12期》了 · 86 字</span></div></div>
+      <div class="cap-wrap" data-state="warn"><div class="tape"><span class="cap-sticker">HOLD UP</span><span class="cap-msg">窗口换了 · 已复制，Ctrl+V 贴上</span></div></div>
+    </div></div>
+</section>
+
+<script>
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const esc=s=>s.replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+function showView(v){$$('#vtabs button').forEach(b=>b.classList.toggle('on',b.dataset.v===v));$$('.view').forEach(x=>x.classList.toggle('on',x.id==='v-'+v));scrollTo(0,0)}
+$$('#vtabs button').forEach(b=>b.onclick=()=>showView(b.dataset.v));
+function showTab(t){showView('book');$$('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.t===t));$$('.spread').forEach(s=>s.classList.toggle('on',s.id==='s-'+t))}
+$$('#tabs button').forEach(b=>b.onclick=()=>showTab(b.dataset.t));
+document.addEventListener('click',e=>{const c=e.target.closest('.chk');if(c)c.classList.toggle('on');const s=e.target.closest('.seg:not(#modeSeg):not(#flowSeg)');if(s){const b=e.target.closest('button');if(b)[...s.children].forEach(x=>x.classList.toggle('on',x===b))}});
+
+/* ---------- data ---------- */
+const TAG={raw:'RAW',clean:'CLEAN',bars:'BARS'};
+const CN={raw:'原话',clean:'润色',bars:'口播稿'};
+const SPOKEN='嗯那个大家好，今天我们来聊一下，就是，为什么我会自己做一个语音键盘。呃，其实原因很简单，我每天要写口播稿，打字太慢了，然后说出来的东西呢，反而更自然。';
+const FILL=['嗯那个','嗯','那个','就是，','呃，','然后','呢'];
+const OUT={raw:'大家好，今天我们来聊一下为什么我会自己做一个语音键盘。其实原因很简单，我每天要写口播稿，打字太慢了，说出来的东西反而更自然。',
+  clean:'大家好，今天聊聊我为什么要自己做一个语音键盘。原因很简单：我每天都要写口播稿，打字太慢，而说出来的内容反而更自然。',
+  bars:'大家好，今天聊一个话题——\n我为什么要自己做一个语音键盘？\n原因很简单：\n我每天都要写口播稿，打字太慢了。\n而说出来的东西，反而更自然。'};
+let entries=[
+  {d:21,t:'20:41',app:'口播稿-第12期',dur:'1:12',s:'bars',text:'先说结论：\n这个键盘最有用的不是按键，\n是那颗麦克风。'},
+  {d:21,t:'19:58',app:'微信',dur:'0:06',s:'clean',text:'好的，明早十点我把稿子发你。'},
+  {d:21,t:'18:20',app:'腾讯会议 · 会中笔记',dur:'0:21',s:'raw',text:'蓝牙转发 33 秒断流，需要复现一次，记录时间点。'},
+  {d:21,t:'16:05',app:'VS Code',dur:'0:09',s:'raw',text:'把 Codex 的输出整理成任务清单。'},
+  {d:20,t:'22:10',app:'口播稿-第11期',dur:'3:40',s:'bars',text:'今天不聊参数，\n只聊一个问题：\n语音输入到底能不能写稿？',exp:true},
+  {d:20,t:'15:02',app:'微信',dur:'0:05',s:'clean',text:'收到，周三之前给你。',exp:true},
+  {d:18,t:'11:30',app:'口播稿-第10期',dur:'5:02',s:'bars',text:'别再说打字快了，\n你说话比打字快三倍。',exp:true}
+];
+
+/* ---------- desktop sim ---------- */
+const cap=$('#cap'),eq=$('#eq'),logEl=$('#log');
+for(let i=0;i<18;i++)eq.appendChild(document.createElement('i'));
+let mode='smart',flow='clean',state='idle',latched=false,pressAt=0,startAt=0,rev=0,timer=null,raf=null,act='clean',hideT=null,simFocus=false,simMic=false;
+function L(m){const d=document.createElement('div');d.innerHTML=new Date().toTimeString().slice(0,8)+'  '+m;logEl.prepend(d)}
+function setTray(s){$('#trayIcon').dataset.s=s;$$('.hw').forEach(h=>h.classList.toggle('rec',s==='rec'))}
+function setCap(s,msg,tag){state=s;cap.dataset.state=s;if(msg!==undefined)$('#capMsg').textContent=msg;if(tag)$('#capTag').textContent=tag;cap.classList.toggle('show',s!=='idle')}
+const FILL_RE=new RegExp([...FILL].sort((a,b)=>b.length-a.length).map(f=>f.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('|'),'g');
+function mark(t){return esc(t).replace(FILL_RE,m=>`<span class="x">${m}</span>`)}
+function lyric(){const t=SPOKEN.slice(0,rev);const s=t.length>30?'…'+t.slice(-30):t;const el=$('#lyric');el.innerHTML=mark(s);el.classList.toggle('has',rev>0)}
+function anim(){eq.querySelectorAll('i').forEach((b,i)=>{b.style.height=(state==='rec'?Math.max(3,Math.abs(Math.sin(Date.now()/150+i*.9))*22*Math.random()+3):3)+'px'});raf=requestAnimationFrame(anim)}
+function hint(){$('#hint').textContent=mode==='hold'?'松开就塞进去 · Esc 作废':(mode==='toggle'||latched)?'一直在录 · 再按一下收工 · Esc 作废':'按住说 · 松开就塞进去'}
+function start(f){
+  clearTimeout(hideT);
+  if(simMic){simMic=false;$('#simMic').classList.remove('on');setCap('err','麦克风没接上 · 点我看看','MIC?');setTray('ready');L('<b>错误</b> 麦克风掉线，没开麦');hideT=setTimeout(()=>setCap('idle'),2600);return}
+  act=f;latched=false;rev=0;startAt=Date.now();setCap('rec',undefined,TAG[f]);hint();lyric();setTray('rec');if(!raf)anim();
+  timer=setInterval(()=>{if(rev<SPOKEN.length){rev++;lyric()}const s=Math.floor((Date.now()-startAt)/1000);$('#tm').textContent='00:'+String(s).padStart(2,'0')},90);
+  L(`<b>KICK</b> 开麦（${TAG[f]}，含 300 ms 预录）`);
+}
+function finish(cancel){
+  clearInterval(timer);const dur=(Date.now()-startAt)/1000;
+  if(cancel){setCap('warn','这段作废了 · TAPES 里还能找回','CUT');setTray('ready');L('<b>作废</b> 没上屏');addEntry('raw','（按 Esc 作废，没上屏）',dur,'已作废');hideT=setTimeout(()=>setCap('idle'),1800);return}
+  if(rev<10){setCap('warn','没听到你说话','…');setTray('ready');L('<b>SNARE</b> 太短，没上屏');hideT=setTimeout(()=>setCap('idle'),1500);return}
+  const ai=act!=='raw';setCap('busy',ai?'DeepSeek 正在改稿…':'识别中…',TAG[act]);setTray('busy');
+  L(`<b>SNARE</b> 收工 ${dur.toFixed(1)}s → ${ai?'本地识别 + DeepSeek（流式）':'本地识别'}`);
+  setTimeout(()=>{
+    let out=OUT[act];const fr=rev/SPOKEN.length;
+    if(fr<.95){out=out.slice(0,Math.max(8,Math.round(out.length*fr)));const m=Math.max(out.lastIndexOf('。'),out.lastIndexOf('，'),out.lastIndexOf('\n'),out.lastIndexOf('：'));if(m>6)out=out.slice(0,m+1)}
+    if(simFocus){simFocus=false;$('#simFocus').classList.remove('on');setCap('warn','窗口换了 · 已复制，Ctrl+V 贴上','HOLD UP');L('<b>上屏</b> 焦点变了 → 改成复制')}
+    else{const s=document.createElement('span');s.className='ins';s.textContent=(act==='bars'?'\n':'')+out;$('#docBody').appendChild(s);setTimeout(()=>s.classList.add('settled'),60);
+      setCap('done',`塞进《口播稿-第12期》了 · ${out.replace(/\n/g,'').length} 字`,'DROP ✓');burst();L(`<b>DROP</b> 粘贴 ${out.length} 字，剪贴板已还原`)}
+    addEntry(act,out,dur,'口播稿-第12期');setTray(live?'live':'ready');hideT=setTimeout(()=>setCap('idle'),1800);
+  },ai?1100:350);
+}
+function addEntry(s,text,dur,app){entries.unshift({d:21,t:new Date().toTimeString().slice(0,5),app,dur:'0:'+String(Math.round(dur)).padStart(2,'0'),s,text});renderEntries()}
+function down(f,el){el.classList.add('down');pressAt=Date.now();if(state==='rec'){if(mode==='toggle'||latched){L('再按一下 → 收工');finish(false)}return}if(state==='busy')return;start(f)}
+function up(el){el.classList.remove('down');if(state!=='rec')return;const h=Date.now()-pressAt;
+  if(mode==='hold'){L(`松开（按了 ${h} ms）→ 收工`);finish(false)}
+  else if(mode==='toggle'){if(!latched){latched=true;L('点一下 → 一直录');hint()}}
+  else{if(latched)return;if(h<350){latched=true;L(`点按 ${h} ms < 350 → 一直录`);hint()}else{L(`按住 ${h} ms → 松开收工`);finish(false)}}}
+function bind(el,f){let d=false;el.addEventListener('pointerdown',e=>{e.preventDefault();d=true;el.setPointerCapture(e.pointerId);down(f(),el)});el.addEventListener('pointerup',()=>{if(d){d=false;up(el)}});el.addEventListener('pointercancel',()=>{if(d){d=false;up(el)}})}
+bind($('#k1'),()=>flow);bind($('#k2'),()=>'bars');
+let rc=false;
+document.addEventListener('keydown',e=>{if(!$('#v-desk').classList.contains('on'))return;if(e.code==='ControlRight'&&!rc){rc=true;down(flow,$('#k1'))}if(e.key==='Escape'&&state==='rec')finish(true)});
+document.addEventListener('keyup',e=>{if(e.code==='ControlRight'&&rc){rc=false;up($('#k1'))}});
+$('#escBtn').onclick=()=>{if(state==='rec')finish(true)};
+$('#clearBtn').onclick=()=>{$('#docBody').textContent='开场：'};
+$('#simFocus').onclick=e=>{simFocus=!simFocus;e.target.classList.toggle('on',simFocus)};
+$('#simMic').onclick=e=>{simMic=!simMic;e.target.classList.toggle('on',simMic)};
+const MD={smart:'按住 = 按住说；快速点一下 = 一直录，再点一下收工',hold:'按住说话，松开就收工上屏',toggle:'点一下开麦，再点一下收工，适合一整期口播'};
+$('#modeSeg').onclick=e=>{const b=e.target.closest('button');if(!b)return;mode=b.dataset.m;$$('#modeSeg button').forEach(x=>x.classList.toggle('on',x===b));$('#modeDesc').textContent=MD[mode];L('触发方式 → '+b.textContent)};
+$('#flowSeg').onclick=e=>{const b=e.target.closest('button');if(!b)return;flow=b.dataset.s;$$('#flowSeg button').forEach(x=>x.classList.toggle('on',x===b));L('KEY1 FLOW → '+b.textContent)};
+$('#trayIcon').onclick=()=>showTab('today');
+cap.addEventListener('click',()=>{if(state==='err')showTab('rules')});
+L('本子在托盘里 · 模型已热好');
+
+/* ---------- entries ---------- */
+function entryHTML(e,i){return `<div class="entry"><span class="tm">${e.t}</span>
+  <div class="meta"><span class="tag ${e.app==='已作废'?'CUT':TAG[e.s]}">${e.app==='已作废'?'CUT':TAG[e.s]}</span><span>${esc(e.app)} · ${e.dur}</span>
+  <button class="cas" ${e.exp?'disabled title="录音已消磁（保留 1 天）"':'data-play'}>${e.exp?'消磁':'PLAY'}</button></div>
+  <div class="txt">${esc(e.text)}</div></div>`}
+let selDay=21;
+function renderEntries(){$('#todayList').innerHTML=entries.filter(e=>e.d===21).slice(0,5).map(entryHTML).join('');renderTapes()}
+function renderTapes(){
+  const days=new Set(entries.map(e=>e.d));const first=new Date(2026,11,1).getDay();const off=(first+6)%7;
+  let h=['MO','TU','WE','TH','FR','SA','SU'].map(x=>`<div class="h">${x}</div>`).join('');
+  for(let i=0;i<off;i++)h+='<div class="d empty"></div>';
+  const has=new Set([...days,2,3,5,8,9,10,12,15,16,17,19]);
+  for(let d=1;d<=31;d++)h+=`<div class="d ${has.has(d)?'has':''} ${d===21?'today':''} ${d===selDay?'sel':''}" data-day="${d}">${d}</div>`;
+  $('#cal').innerHTML=h;
+  const wk=['SUN','MON','TUE','WED','THU','FRI','SAT'][new Date(2026,11,selDay).getDay()];
+  $('#tapeDay').textContent='12.'+String(selDay).padStart(2,'0');$('#tapeW').textContent=wk;
+  const list=entries.filter(e=>e.d===selDay);
+  $('#tapeList').innerHTML=list.length?list.map(entryHTML).join('')+(selDay<21?'<p class="sub" style="color:var(--ink-3)">这天的磁带已经消磁，文字都还在，可以复制、再贴一次、换笔法重写。</p>':''):'<p class="sub">这天没开麦。</p>';
+}
+$('#cal').onclick=e=>{const d=e.target.closest('[data-day]');if(d){selDay=+d.dataset.day;renderTapes()}};
+document.addEventListener('click',e=>{const p=e.target.closest('[data-play]');if(p){const on=!p.classList.contains('on');$$('[data-play]').forEach(x=>{x.classList.remove('on');x.textContent='PLAY'});if(on){p.classList.add('on');p.textContent='STOP';setTimeout(()=>{p.classList.remove('on');p.textContent='PLAY'},3000)}}});
+
+/* ---------- flow page ---------- */
+const FLOWS=[
+  ['raw','RAW','原话','只划掉口头禅，全在本地，不上网',OUT.raw],
+  ['clean','CLEAN','润色','改错字、补标点，意思一个字不动',OUT.clean],
+  ['bars','BARS','口播稿','按停顿分行，留住口语感 · 贴在 PAD 2',OUT.bars],
+  ['remix','REMIX','翻译','说中文，出英文','Hi everyone — today I want to talk about why I built my own voice keyboard.'],
+  ['dm','DM','微信回复','短、自然、不乱许诺','好，今天聊聊我为啥自己做了个语音键盘～'],
+];
+let selFlow='bars';
+const EDIT={
+  raw:'<span class="x">嗯那个</span>大家好，今天我们来聊一下<span class="x">，就是，</span>为什么我会自己做一个语音键盘。<span class="x">呃，</span>其实原因很简单，我每天要写口播稿，打字太慢了，<span class="x">然后</span>说出来的东西<span class="x">呢</span>，反而更自然。',
+  clean:'<span class="x">嗯那个</span>大家好，今天<span class="x">我们来聊一下，就是，</span><span class="add">聊聊</span>为什么<span class="add">要</span><span class="x">我会</span>自己做一个语音键盘。<span class="x">呃，其实</span>原因很简单<span class="add">：</span>我每天<span class="add">都</span>要写口播稿，打字太慢，<span class="x">然后</span><span class="add">而</span>说出来的<span class="x">东西呢</span><span class="add">内容</span>反而更自然。',
+  bars:'<span class="x">嗯那个</span>大家好，今天<span class="x">我们来</span>聊<span class="add">一个话题——</span><span class="br">//</span><span class="x">一下，就是，</span>为什么<span class="x">我会</span><span class="add">我要</span>自己做一个语音键盘<span class="add">？</span><span class="br">//</span><span class="x">呃，其实</span>原因很简单<span class="add">：</span><span class="br">//</span>我每天<span class="add">都</span>要写口播稿，打字太慢了。<span class="br">//</span><span class="x">然后</span><span class="add">而</span>说出来的东西<span class="x">呢</span>，反而更自然。',
+};
+function renderFlows(){
+  $('#flows').innerHTML=FLOWS.map(([id,nm,cn,ds])=>`<button class="flow ${id===selFlow?'on':''}" data-f="${id}"><span class="nm">${nm}</span><span class="ds"><b>${cn}</b><br>${ds}</span></button>`).join('')+`<button class="flow"><span class="nm">＋</span><span class="ds"><b>新笔法</b><br>自己写提示词</span></button>`;
+  const f=FLOWS.find(x=>x[0]===selFlow);
+  $('#flowTag').className='tag '+(selFlow==='raw'?'RAW':selFlow==='clean'?'CLEAN':'BARS');$('#flowTag').textContent=f[1];
+  $('#flowName').textContent=f[2]+(selFlow==='bars'?' · 贴在 PAD 2':'');
+  $('#flowEdit').innerHTML=EDIT[selFlow]||EDIT.clean;
+  $('#flowOut').innerHTML=selFlow==='bars'?'<ol class="bars">'+f[4].split('\n').map(l=>`<li>${esc(l)}</li>`).join('')+'</ol>':`<div class="edit">${esc(f[4])}</div>`;
+}
+$('#flows').onclick=e=>{const b=e.target.closest('[data-f]');if(b){selFlow=b.dataset.f;renderFlows()}};
+
+/* ---------- pads ---------- */
+const LIB={'VOICE 语音':[['voice','开麦说话','按住说话 · 默认笔法'],['bars','BARS 口播稿','按住说话 · 直接出口播稿'],['edit','AI 改选中','选中文字，按住说要怎么改'],['remix','REMIX 翻译','说中文，出英文']],
+  'STUDIO':[['again','再贴一次','把最近一段再塞一次'],['mute','会议静音','开关会议麦克风'],['next','换笔法','在常用笔法间轮换'],['tapes','打开 TAPES','看往日记录']],
+  'NATIVE 键盘原生':[['copy','复制','Ctrl+C'],['paste','粘贴','Ctrl+V'],['all','全选','Ctrl+A'],['undo','撤销','Ctrl+Z'],['enter','回车','Enter'],['bs','退格','Backspace']],
+  'DIY':[['hot','快捷键…','录任意组合键'],['txt','固定文字…','一键打一段字'],['app','打开应用…','启动指定软件'],['none','空着','']]};
+const ALL={};const KIND={};Object.entries(LIB).forEach(([c,items])=>items.forEach(([id,n,d])=>{ALL[id]={n,d};KIND[id]=c.startsWith('VOICE')?'voice':c==='STUDIO'?'studio':''}));
+let keymap=['voice','bars','edit','again','copy','paste','undo','mute'],saved=[...keymap],sel=0;
+function capsHTML(s){return `<div class="hw-tray">${keymap.map((a,i)=>`<button class="capk ${KIND[a]} ${i===s?'sel':''} ${a!==saved[i]?'changed':''}" data-k="${i}"><span class="draft"></span><span class="face"><span class="n">PAD ${i+1}</span><span class="a">${ALL[a].n}</span></span></button>`).join('')}</div><div class="hw-knob ${s===-1?'sel':''}" data-knob></div><div class="hw-leds"><i></i><i></i><i></i><i></i><i></i></div><div class="hw-mic"></div>`}
+function renderPads(){
+  $('#hwPads').innerHTML=capsHTML(sel);$('#hwToday').innerHTML=capsHTML(-2);
+  const a=sel>=0?keymap[sel]:null;
+  $('#insKey').textContent=sel>=0?'PAD '+(sel+1):'KNOB';$('#insName').textContent=a?ALL[a].n:'旋钮';$('#insDesc').textContent=a?ALL[a].d:'旋转、按压由键盘自己处理';
+  $('#insExtra').innerHTML=a&&KIND[a]==='voice'?`<div class="seg" style="margin-top:8px"><button class="on">跟全局</button><button>按住</button><button>切换</button></div>`:'';
+  $('#sheet').innerHTML=sel>=0?Object.entries(LIB).map(([c,items])=>`<div class="cat">${c}</div><div class="row">${items.map(([id,n])=>`<button class="sk ${KIND[id]} ${id===a?'on':''}" data-a="${id}">${n}</button>`).join('')}</div>`).join('')+'<p style="font:12px var(--ui);color:var(--ink-3);margin:10px 0 0">荧光色贴纸发 F13–F17，由 Studio 接管，USB / 蓝牙都行；白色贴纸键盘自己发，Studio 没开也能用。</p>'
+    :`<div class="cat">转</div><div class="row"><button class="sk on">滚动</button><button class="sk">选文字</button><button class="sk">音量</button></div><div class="cat">按</div><div class="row"><button class="sk on">横 / 竖滚动切换</button><button class="sk">播放 / 暂停</button></div>`;
+  const n=keymap.filter((a,i)=>a!==saved[i]).length;$('#syncText').textContent=n?`改了 ${n} 个 PAD，还没同步`:'跟键盘是同步的 · 3 分钟前';$('#syncBtn').disabled=!n;
+}
+$('#hwPads').onclick=e=>{const k=e.target.closest('[data-k]');if(k){sel=+k.dataset.k;renderPads();return}if(e.target.closest('[data-knob]')){sel=-1;renderPads()}};
+$('#hwToday').onclick=()=>showTab('pads');
+$('#sheet').onclick=e=>{const b=e.target.closest('[data-a]');if(b&&sel>=0){keymap[sel]=b.dataset.a;renderPads()}};
+$('#syncBtn').onclick=()=>{$('#syncText').textContent='先备份，再写进键盘…';setTimeout(()=>{saved=[...keymap];renderPads();$('#syncText').textContent='✓ 写好了，键盘回读一致'},900)};
+$$('[data-fixos]').forEach(b=>b.onclick=()=>{$('#osWarn').style.display='none';$('#osChip').textContent='Windows 模式 ✓';$('#osChip').style.color='inherit'});
+
+/* ---------- live ---------- */
+let live=false,lt=null;
+$('#onair').onclick=()=>{live=!live;$('#onair').classList.toggle('on',live);$('#liveTxt').textContent=live?'正在送进腾讯会议 · 按 PAD 8 静音':'点灯牌开播';
+  $('#liveTop').textContent=live?'LIVE ON':'LIVE OFF';$('#liveDot').classList.toggle('off',!live);$('#liveSticky').textContent=live?'会议麦克风 ON AIR':'会议麦克风 OFF';
+  if(state==='idle')setTray(live?'live':'ready');clearInterval(lt);if(live)lt=setInterval(()=>{$('#lv').style.width=(state==='rec'?0:20+Math.random()*60)+'%'},120);else $('#lv').style.width=0};
+
+renderEntries();renderFlows();renderPads();
+/* ---------- graffiti decorations ---------- */
+function rng(a){return()=>{a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+function splatSVG(c,n,size,seed){const r=rng(seed);let h=`<circle cx="50" cy="50" r="${13+r()*7}" fill="${c}"/>`;
+  for(let i=0;i<n;i++){const a=r()*Math.PI*2,d=12+r()*36,rad=.7+r()*(i<5?5.5:2.4);
+    if(i<6)h+=`<line x1="50" y1="50" x2="${50+Math.cos(a)*d*.85}" y2="${50+Math.sin(a)*d*.85}" stroke="${c}" stroke-width="${1.2+r()*2.6}" stroke-linecap="round"/>`;
+    h+=`<circle cx="${50+Math.cos(a)*d}" cy="${50+Math.sin(a)*d}" r="${rad}" fill="${c}"/>`}
+  return `<svg viewBox="0 0 100 100" width="${size}" height="${size}" style="overflow:visible">${h}</svg>`}
+function decorate(root){
+  root.querySelectorAll('[data-splat]:not([data-done])').forEach((el,i)=>{el.dataset.done=1;const [c,n,x,y,s]=el.dataset.splat.split('|');const d=document.createElement('div');d.className='splat';d.style.left=x+'%';d.style.top=y+'%';d.innerHTML=splatSVG(c,+n,+s,i*97+13);el.appendChild(d)});
+  root.querySelectorAll('[data-drip]:not([data-done])').forEach((el,k)=>{el.dataset.done=1;const [c,n,max]=el.dataset.drip.split('|');const r=rng(k*31+7);
+    if(getComputedStyle(el).position==='static')el.style.position='relative';
+    for(let i=0;i<+n;i++){const s=document.createElement('span');s.className='dr';const w=3+r()*4;s.style.cssText=`--c:${c};--w:${w.toFixed(1)}px;--h:${(8+r()*(+max)).toFixed(0)}px;left:${(6+r()*84).toFixed(1)}%;animation-delay:${(r()*1.1).toFixed(2)}s`;el.appendChild(s)}});
+}
+let burstSeed=1;
+function burst(){const b=document.createElement('div');b.className='burst';b.innerHTML=splatSVG('#D8FF3E',26,230,burstSeed++*53).replace('<svg','<svg style="left:6%;top:30%"')+splatSVG('#FF7EB6',14,170,burstSeed*29).replace('<svg','<svg style="left:94%;top:60%"');$('#tapebox').prepend(b);setTimeout(()=>b.remove(),1900)}
+decorate(document);
+
+</script>
+</body>
+</html>

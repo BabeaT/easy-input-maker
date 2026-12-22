@@ -3,10 +3,11 @@ from pathlib import Path
 import os
 import time
 import wave
+import threading
 import numpy as np
 import sherpa_onnx as so
 
-ROOT = Path(os.environ["LOCALAPPDATA"]) / "BabeaVoice" / "Models"
+ROOT = Path(os.environ.get("LOCALAPPDATA") or Path.home() / ".local" / "share") / "BabeaVoice" / "Models"
 FINAL = ROOT / "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09"
 LIVE = ROOT / "sherpa-onnx-x-asr-160ms-streaming-zipformer-transducer-zh-en-punct-int8-2026-06-05"
 RATE = 16000
@@ -35,16 +36,22 @@ def _load(folder, files, factory):
 class Recognizer:
     def __init__(self):
         self.live = self.final = None
-        issues = []
-        try:
-            self.live = _load(LIVE, ("tokens.txt","encoder.int8.onnx","decoder.onnx","joiner.int8.onnx"), self.load_live)
-        except Exception as exc:
-            issues.append("实时预览 " + _reason(exc))
-        try:
-            self.final = _load(FINAL, ("tokens.txt","model.int8.onnx"), self.load_final)
-        except Exception as exc:
-            issues.append("整句识别 " + _reason(exc))
-        self.notice = "，".join(issues)
+        issues = {}
+
+        def load(attr, label, folder, files, factory):
+            try:
+                setattr(self, attr, _load(folder, files, factory))
+            except Exception as exc:
+                issues[attr] = label + " " + _reason(exc)
+
+        # Load both models at the same time; native loading may overlap.
+        jobs = [threading.Thread(target=load, args=("live", "实时预览", LIVE,
+                    ("tokens.txt","encoder.int8.onnx","decoder.onnx","joiner.int8.onnx"), self.load_live)),
+                threading.Thread(target=load, args=("final", "整句识别", FINAL,
+                    ("tokens.txt","model.int8.onnx"), self.load_final))]
+        for job in jobs: job.start()
+        for job in jobs: job.join()
+        self.notice = "，".join(issues[k] for k in ("live", "final") if k in issues)
         if self.live is None and self.final is None:
             raise ModelError("模型加载失败 · " + self.notice)
         if self.live is None:
@@ -64,6 +71,14 @@ class Recognizer:
         return so.OfflineRecognizer.from_sense_voice(
             model=str(FINAL / "model.int8.onnx"), tokens=str(FINAL / "tokens.txt"),
             language="auto", use_itn=True, num_threads=2)
+
+    def warm(self):
+        """Run one silent inference so the first real dictation is not slow."""
+        silence = np.zeros(RATE // 2, dtype=np.float32)
+        if self.live is not None:
+            self.preview(self.live.create_stream(), silence)
+        if self.final is not None:
+            self.sentence(silence)
 
     def preview(self, stream, samples):
         stream.accept_waveform(RATE, samples)

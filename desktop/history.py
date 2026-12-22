@@ -1,0 +1,179 @@
+"""TAPES 往日: local history of dictations.
+
+Text stays until the user deletes it. Audio (16 kHz mono PCM16 WAV) is kept
+only for ``audio_hours`` (default 24 h) and then removed from disk.
+Everything lives under the local data folder and never leaves the computer.
+"""
+import sqlite3
+import threading
+import time
+import wave
+from datetime import date, datetime, timedelta
+from pathlib import Path
+
+RATE = 16000
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS entries(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts REAL NOT NULL,
+  day TEXT NOT NULL,
+  app TEXT NOT NULL DEFAULT '',
+  duration REAL NOT NULL DEFAULT 0,
+  flow TEXT NOT NULL DEFAULT 'raw',
+  raw TEXT NOT NULL DEFAULT '',
+  text TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'done',
+  latency_ms INTEGER,
+  audio TEXT
+);
+CREATE INDEX IF NOT EXISTS entries_day ON entries(day);
+"""
+
+
+class History:
+    def __init__(self, root, audio_hours=24):
+        self.root = Path(root)
+        self.audio_dir = self.root / "History" / "audio"
+        self.audio_dir.mkdir(parents=True, exist_ok=True)
+        self.audio_hours = audio_hours
+        self.lock = threading.Lock()
+        self.db = sqlite3.connect(str(self.root / "history.db"), check_same_thread=False)
+        self.db.row_factory = sqlite3.Row
+        with self.lock:
+            self.db.executescript(SCHEMA)
+            self.db.commit()
+
+    def close(self):
+        with self.lock:
+            self.db.close()
+
+    def add(self, *, app="", duration=0.0, flow="raw", raw="", text="", status="done",
+            latency_ms=None, pcm=None, ts=None):
+        ts = time.time() if ts is None else ts
+        day = datetime.fromtimestamp(ts).strftime("%Y-%m-%d")
+        with self.lock:
+            cur = self.db.execute(
+                "INSERT INTO entries(ts,day,app,duration,flow,raw,text,status,latency_ms) VALUES(?,?,?,?,?,?,?,?,?)",
+                (ts, day, app[:80], float(duration), flow, raw, text, status, latency_ms))
+            entry_id = cur.lastrowid
+            if pcm:
+                name = f"{entry_id}.wav"
+                with wave.open(str(self.audio_dir / name), "wb") as w:
+                    w.setnchannels(1)
+                    w.setsampwidth(2)
+                    w.setframerate(RATE)
+                    w.writeframes(pcm)
+                self.db.execute("UPDATE entries SET audio=? WHERE id=?", (name, entry_id))
+            self.db.commit()
+        return entry_id
+
+    def _row(self, r):
+        audio = r["audio"]
+        path = self.audio_dir / audio if audio else None
+        return dict(id=r["id"], ts=r["ts"], day=r["day"],
+                    time=datetime.fromtimestamp(r["ts"]).strftime("%H:%M"),
+                    app=r["app"], duration=r["duration"], flow=r["flow"], raw=r["raw"],
+                    text=r["text"], status=r["status"], latency_ms=r["latency_ms"],
+                    audio=bool(path and path.is_file()))
+
+    def get(self, entry_id):
+        with self.lock:
+            r = self.db.execute("SELECT * FROM entries WHERE id=?", (entry_id,)).fetchone()
+        return self._row(r) if r else None
+
+    def last(self, status="done"):
+        with self.lock:
+            r = self.db.execute("SELECT * FROM entries WHERE status IN (?,'copied') ORDER BY ts DESC LIMIT 1",
+                                (status,)).fetchone()
+        return self._row(r) if r else None
+
+    def list(self, day=None, query=None, limit=200):
+        sql, args = "SELECT * FROM entries WHERE 1=1", []
+        if day:
+            sql += " AND day=?"
+            args.append(day)
+        if query:
+            sql += " AND (text LIKE ? OR raw LIKE ?)"
+            args += [f"%{query}%"] * 2
+        sql += " ORDER BY ts DESC LIMIT ?"
+        args.append(limit)
+        with self.lock:
+            rows = self.db.execute(sql, args).fetchall()
+        return [self._row(r) for r in rows]
+
+    def days(self, year, month):
+        prefix = f"{year:04d}-{month:02d}-"
+        with self.lock:
+            rows = self.db.execute("SELECT DISTINCT day FROM entries WHERE day LIKE ?", (prefix + "%",)).fetchall()
+        return sorted(int(r["day"][-2:]) for r in rows)
+
+    def audio_path(self, entry_id):
+        with self.lock:
+            r = self.db.execute("SELECT audio FROM entries WHERE id=?", (entry_id,)).fetchone()
+        if not r or not r["audio"]:
+            return None
+        path = self.audio_dir / r["audio"]
+        return path if path.is_file() else None
+
+    def read_pcm(self, entry_id):
+        path = self.audio_path(entry_id)
+        if not path:
+            return None
+        with wave.open(str(path), "rb") as w:
+            return w.readframes(w.getnframes())
+
+    def update_text(self, entry_id, text, flow):
+        with self.lock:
+            self.db.execute("UPDATE entries SET text=?, flow=? WHERE id=?", (text, flow, entry_id))
+            self.db.commit()
+
+    def update_raw(self, entry_id, raw):
+        with self.lock:
+            self.db.execute("UPDATE entries SET raw=? WHERE id=?", (raw, entry_id))
+            self.db.commit()
+
+    def delete(self, entry_id):
+        path = self.audio_path(entry_id)
+        with self.lock:
+            self.db.execute("DELETE FROM entries WHERE id=?", (entry_id,))
+            self.db.commit()
+        if path:
+            path.unlink(missing_ok=True)
+
+    def purge_audio(self, now=None):
+        """Delete audio older than the retention window. Returns count removed."""
+        cutoff = (time.time() if now is None else now) - self.audio_hours * 3600
+        with self.lock:
+            rows = self.db.execute("SELECT id, audio FROM entries WHERE audio IS NOT NULL AND ts < ?",
+                                   (cutoff,)).fetchall()
+            for r in rows:
+                (self.audio_dir / r["audio"]).unlink(missing_ok=True)
+            self.db.execute("UPDATE entries SET audio=NULL WHERE audio IS NOT NULL AND ts < ?", (cutoff,))
+            self.db.commit()
+        known = {r["audio"] for r in rows}
+        # Orphans (e.g. crash between file write and commit) older than the window.
+        for f in self.audio_dir.glob("*.wav"):
+            if f.name not in known and f.stat().st_mtime < cutoff:
+                f.unlink(missing_ok=True)
+        return len(rows)
+
+    def stats(self, today=None):
+        today = today or date.today()
+        day = today.strftime("%Y-%m-%d")
+        with self.lock:
+            rows = self.db.execute("SELECT text, duration, latency_ms FROM entries WHERE day=? AND status IN ('done','copied')",
+                                   (day,)).fetchall()
+            days = {r["day"] for r in self.db.execute(
+                "SELECT DISTINCT day FROM entries WHERE status IN ('done','copied')").fetchall()}
+        chars = sum(len("".join(r["text"].split())) for r in rows)
+        latencies = [r["latency_ms"] for r in rows if r["latency_ms"] is not None]
+        streak, cursor = 0, today
+        if day not in days:
+            cursor = today - timedelta(days=1)
+        while cursor.strftime("%Y-%m-%d") in days:
+            streak += 1
+            cursor -= timedelta(days=1)
+        return dict(chars=chars, count=len(rows), minutes=round(chars / 70),
+                    longest=max((r["duration"] for r in rows), default=0),
+                    latency_ms=round(sum(latencies) / len(latencies)) if latencies else None,
+                    streak=streak)

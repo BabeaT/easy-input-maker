@@ -149,7 +149,7 @@ def require_baseline(data,status,expected=None):
 
 def action_value(action,value,uid):
     if action=="快捷键":
-        if not re.fullmatch(r"(?:(?:Ctrl|Shift|Alt|Meta)\+)*(?:[A-Z0-9]|F(?:[1-9]|1[0-2])|Return|Tab|Space|Esc|Backspace|Up|Down|Left|Right)",value):
+        if not re.fullmatch(r"(?:(?:Ctrl|Shift|Alt|Meta)\+)*(?:[A-Z0-9]|F(?:[1-9]|1[0-9]|2[0-4])|Return|Tab|Space|Esc|Backspace|Up|Down|Left|Right)",value):
             raise ValueError("快捷键格式示例 Ctrl+Shift+A")
         return {"hotkey":value}
     if action=="固定文字":
@@ -163,8 +163,7 @@ def action_value(action,value,uid):
     return "host_action:"+uid
 
 
-def patch_keys(original,edits):
-    doc,keys = configuration(original)
+def _guard_legacy_preset(keys):
     # Editing this older preset breaks the firmware's automatic upgrade of
     # its last four bindings, even when their original JSON is unchanged.
     if (tuple(keys[k]["press"] for k in KEY_NAMES[:4]) ==
@@ -172,6 +171,11 @@ def patch_keys(original,edits):
             and any(keys[k]["press"] in ({"hotkey":"Meta+"+c},{"hotkey":"Ctrl+"+c})
                     for k,c in zip(KEY_NAMES[4:],"ACVZ"))):
         raise ValueError("旧配置会触发固件的自动键位迁移，无法保证其他键保持原行为")
+
+
+def patch_keys(original,edits):
+    doc,keys = configuration(original)
+    _guard_legacy_preset(keys)
     for index,value in edits.items():
         if not 0<=index<8:
             raise ValueError("只允许修改八个实体主键")
@@ -212,8 +216,26 @@ def restore_keys(path,baseline,saved,directory):
     return write_verified(path,baseline,patch_keys(original,edits),directory)
 
 
-def write_verified(path,baseline,data,directory):
+def set_platform(path,baseline,target,directory):
+    """Switch the keyboard's system mode by writing the same config with a new
+    target_platform. The firmware saves config and platform together."""
+    if target not in ("windows","macos"):
+        raise ValueError("系统模式无效")
     original,platform,_ = baseline
+    if platform==target:
+        raise ValueError("键盘已经是这个系统模式")
+    doc,keys = configuration(original)
+    _guard_legacy_preset(keys)
+    doc["target_platform"] = target
+    data = json.dumps(doc,ensure_ascii=False,separators=(",",":"),allow_nan=False).encode("utf-8")
+    if len(data)>2048:
+        raise ValueError("配置超过 2048 字节")
+    return write_verified(path,baseline,data,directory,target)
+
+
+def write_verified(path,baseline,data,directory,new_platform=None):
+    original,platform,_ = baseline
+    final_platform = new_platform or platform
     dev = hid.device()
     dev.open_path(path)
     try:
@@ -231,7 +253,7 @@ def write_verified(path,baseline,data,directory):
                 break
         else:
             raise TimeoutError("键盘未确认保存，请读取状态后再处理")
-        if read_baseline(dev)!=(data,platform,False):
+        if read_baseline(dev)!=(data,final_platform,False):
             raise ValueError("设备保存回读不一致，请重新读取")
         return data
     finally:

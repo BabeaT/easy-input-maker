@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>BabeaT Studio</title>
+<link rel="stylesheet" href="app.css">
+<script src="qrc:///qtwebchannel/qwebchannel.js"></script>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><filter id="rough" x="-20%" y="-20%" width="140%" height="140%"><feTurbulence type="fractalNoise" baseFrequency=".85" numOctaves="2" seed="7" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="4"/></filter></svg>
+
+<div class="book">
+  <div class="book-top">
+    <div class="wordmark"><b class="piece" data-drip="#D8FF3E|5|22">BABEAT</b><span class="wm">STUDIO</span></div>
+    <span class="st first"><i id="engDot"></i><span id="engTxt">ENGINE…</span></span>
+    <span class="st"><i id="usbDot" class="off"></i><span id="usbTxt">USB —</span></span>
+    <span class="st"><i id="liveDot" class="off"></i><span id="liveTop">LIVE OFF</span></span>
+  </div>
+  <i class="mist" style="--c:rgba(255,126,182,.7);left:-30px;top:-30px;width:300px;height:120px"></i>
+  <i class="mist" style="--c:rgba(216,255,62,.55);right:30px;bottom:-30px;width:340px;height:110px"></i>
+  <div class="sp" data-splat="#D8FF3E|16|1.5|30|110"></div>
+  <div class="sp" data-splat="#FF7EB6|12|99|58|90"></div>
+  <div class="cover-tags"><span class="gtag">BBT on the mic</span><span class="brush">嘴替</span><span class="gtag" style="color:var(--acid)">no typing club</span><span class="brush" style="color:#F3EEE2;font-size:24px">说比打快</span></div>
+
+  <nav class="tabs" id="tabs">
+    <button data-t="today" class="on">TODAY<span>今天</span></button>
+    <button data-t="tapes">TAPES<span>往日</span></button>
+    <button data-t="flow">FLOW<span>笔法</span></button>
+    <button data-t="pads">PADS<span>键盘</span></button>
+    <button data-t="words">WORDS<span>词库</span></button>
+    <button data-t="live">LIVE<span>会议</span></button>
+    <button data-t="rules">RULES<span>设置</span></button>
+  </nav>
+
+  <div class="spread on" id="s-today">
+    <div class="pg noise" id="todayL"></div>
+    <div class="pg r dots noise" id="todayR"></div>
+  </div>
+  <div class="spread" id="s-tapes">
+    <div class="pg noise" id="tapesL"></div>
+    <div class="pg r noise" id="tapesR" style="padding-left:78px"></div>
+  </div>
+  <div class="spread" id="s-flow">
+    <div class="pg noise" id="flowL"></div>
+    <div class="pg r noise" id="flowR"></div>
+  </div>
+  <div class="spread" id="s-pads">
+    <div class="pg dots noise" id="padsL" style="padding-left:34px"></div>
+    <div class="pg r kraft noise" id="padsR" style="background-image:none;display:flex;flex-direction:column"></div>
+  </div>
+  <div class="spread" id="s-words">
+    <div class="pg noise" id="wordsL"></div>
+    <div class="pg r dots noise" id="wordsR"></div>
+  </div>
+  <div class="spread" id="s-live">
+    <div class="pg noise" id="liveL"></div>
+    <div class="pg r noise" id="liveR"></div>
+  </div>
+  <div class="spread" id="s-rules">
+    <div class="pg noise" id="rulesL"></div>
+    <div class="pg r noise" id="rulesR"></div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+<script src="app.js"></script>
+</body>
+</html>

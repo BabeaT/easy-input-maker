@@ -7,7 +7,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed' }
 $shell = New-Object -ComObject WScript.Shell
 $shortcut = $shell.CreateShortcut((Join-Path $PSScriptRoot 'BabeaT Studio.lnk'))
 $shortcut.TargetPath = Join-Path $PSScriptRoot '.venv/Scripts/pythonw.exe'
-$shortcut.Arguments = '"' + (Join-Path $PSScriptRoot 'client.py') + '"'
+$shortcut.Arguments = '"' + (Join-Path $PSScriptRoot 'studio_app.py') + '"'
 $shortcut.WorkingDirectory = $PSScriptRoot
 $shortcut.Save()
-Write-Output 'Install models using README.md before starting dictation.'
+Write-Output 'Next: run setup-models.ps1 and setup-fonts.ps1, then double-click BabeaT Studio.lnk'

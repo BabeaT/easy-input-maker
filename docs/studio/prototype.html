@@ -1,0 +1,887 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BabeaT Studio · 交互原型 v0.2</title>
+<style>
+:root{
+  --paper:#F7F2EB; --paper-2:#EFE7DC; --surface:#FFFFFF; --sunk:#FBF8F4;
+  --ink:#2B2722; --ink-2:#5F564F; --ink-3:#978C82; --line:#E7DDD1; --line-2:#D9CCBD;
+  --brick:#BD4E30; --brick-600:#A2402A; --brick-soft:#F7E2D8; --brick-ghost:#FCF1EC;
+  --ok:#2F7D5B; --ok-soft:#DDF0E5; --amber:#B4741C; --amber-soft:#F8EAD2; --night:#1C1815; --night-2:#2B2521;
+  --r-sm:8px; --r:12px; --r-lg:18px;
+  --sh-1:0 1px 2px rgba(34,28,24,.06),0 1px 1px rgba(34,28,24,.04);
+  --sh-2:0 8px 24px rgba(34,28,24,.10),0 2px 6px rgba(34,28,24,.06);
+  --sh-3:0 18px 48px rgba(20,14,10,.28);
+  --font:"Segoe UI Variable Text","Segoe UI","Microsoft YaHei UI","PingFang SC","Noto Sans SC",sans-serif;
+  --mono:"Cascadia Code","JetBrains Mono",Consolas,monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:#E9E2D8;color:var(--ink);font:14px/1.55 var(--font);-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;cursor:pointer;border:0;background:none}
+.sr{position:absolute;left:-9999px}
+
+/* ---------- prototype chrome ---------- */
+.proto-bar{position:sticky;top:0;z-index:50;display:flex;align-items:center;gap:18px;padding:12px 28px;background:rgba(247,242,235,.92);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+.proto-bar .brand{display:flex;align-items:center;gap:10px;font-weight:700;letter-spacing:.2px}
+.proto-bar .brand small{font-weight:400;color:var(--ink-3)}
+.proto-tabs{display:flex;gap:4px;background:var(--paper-2);padding:4px;border-radius:10px;margin-left:auto}
+.proto-tabs button{padding:6px 14px;border-radius:7px;color:var(--ink-2)}
+.proto-tabs button.on{background:var(--surface);color:var(--ink);box-shadow:var(--sh-1);font-weight:600}
+.view{display:none;padding:28px;max-width:1320px;margin:0 auto}
+.view.on{display:block}
+.view-title{display:flex;align-items:baseline;gap:12px;margin:0 0 16px}
+.view-title h2{margin:0;font-size:20px}
+.view-title p{margin:0;color:var(--ink-2)}
+.logo{width:26px;height:26px;border-radius:8px;background:var(--brick);color:#fff;display:grid;place-items:center;font-weight:800;font-size:14px;box-shadow:inset 0 -2px 0 rgba(0,0,0,.15)}
+
+/* ---------- desktop sim ---------- */
+.desk-row{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:22px;align-items:start}
+.desktop{position:relative;aspect-ratio:16/10;border-radius:14px;overflow:hidden;box-shadow:var(--sh-2);
+  background:radial-gradient(1200px 600px at 20% 0%,#D9C7B3 0%,transparent 60%),radial-gradient(900px 600px at 100% 100%,#8C6E5A 0%,transparent 60%),linear-gradient(135deg,#B89A82,#6E574A)}
+.win{position:absolute;left:7%;top:7%;width:62%;height:70%;background:#fff;border-radius:10px;box-shadow:var(--sh-3);display:flex;flex-direction:column;overflow:hidden}
+.win-bar{height:34px;display:flex;align-items:center;gap:10px;padding:0 12px;background:#F3F3F3;border-bottom:1px solid #E4E4E4;font-size:12px;color:#444}
+.win-bar .dots{margin-left:auto;display:flex;gap:14px;color:#777}
+.doc{flex:1;padding:22px 30px;font:15px/1.9 "Microsoft YaHei UI","PingFang SC",sans-serif;color:#222;white-space:pre-wrap;overflow:auto}
+.doc h4{margin:0 0 6px;font-size:18px;white-space:normal}
+.doc .ins{background:var(--brick-ghost);border-radius:3px;transition:background 2.5s}
+.doc .ins.settled{background:transparent}
+.caret{display:inline-block;width:1.5px;height:1.15em;background:#222;vertical-align:-3px;animation:blink 1s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+.win2{position:absolute;right:5%;top:15%;width:24%;height:40%;background:#FAFAFA;border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.18);opacity:.9;padding:10px;font-size:11px;color:#666}
+.win2 .bar{height:8px;border-radius:4px;background:#E7E7E7;margin:8px 0}
+.taskbar{position:absolute;left:0;right:0;bottom:0;height:42px;background:rgba(250,247,243,.86);backdrop-filter:blur(10px);display:flex;align-items:center;padding:0 12px;gap:10px;border-top:1px solid rgba(0,0,0,.06)}
+.taskbar .app{width:26px;height:26px;border-radius:6px;background:#fff;box-shadow:var(--sh-1)}
+.taskbar .app.word{background:#2B579A}
+.tray{margin-left:auto;display:flex;align-items:center;gap:12px;font-size:12px;color:#333}
+.tray-icon{position:relative;width:24px;height:24px;border-radius:7px;background:var(--brick);color:#fff;display:grid;place-items:center;font-weight:800;font-size:12px}
+.tray-icon i{position:absolute;right:-3px;bottom:-3px;width:10px;height:10px;border-radius:50%;border:2px solid #FAF7F3;background:var(--ok)}
+.tray-icon[data-s=rec] i{background:#E5484D;animation:pulse 1s infinite}
+.tray-icon[data-s=busy] i{background:#E2A33B}
+.tray-icon[data-s=meet] i{background:#3B82F6}
+@keyframes pulse{50%{transform:scale(1.25)}}
+.tray-menu{position:absolute;right:10px;bottom:50px;width:248px;background:var(--surface);border-radius:12px;box-shadow:var(--sh-3);padding:8px;display:none;z-index:5}
+.tray-menu.on{display:block}
+.tm-head{padding:8px 10px 10px;border-bottom:1px solid var(--line);margin-bottom:6px}
+.tm-head b{display:block}
+.tm-head span{font-size:12px;color:var(--ink-3)}
+.tm-item{display:flex;align-items:center;justify-content:space-between;width:100%;padding:8px 10px;border-radius:8px;text-align:left}
+.tm-item:hover{background:var(--paper)}
+.tm-item .k{font-size:12px;color:var(--ink-3)}
+.tm-sep{height:1px;background:var(--line);margin:6px 4px}
+.tm-styles{display:flex;gap:4px;padding:4px 10px 8px}
+.tm-styles button{flex:1;padding:4px 0;border-radius:6px;background:var(--paper);font-size:12px}
+.tm-styles button.on{background:var(--brick);color:#fff}
+
+/* capsule */
+.cap-wrap{position:absolute;left:50%;bottom:58px;transform:translate(-50%,14px);display:flex;flex-direction:column;align-items:center;gap:8px;opacity:0;pointer-events:none;transition:opacity .16s,transform .2s cubic-bezier(.2,.9,.3,1.2)}
+.cap-wrap.show{opacity:1;transform:translate(-50%,0)}
+.cap-preview{max-width:440px;min-height:0;background:rgba(28,24,21,.88);color:#F3ECE4;border-radius:12px;padding:8px 14px;font-size:13px;line-height:1.6;box-shadow:var(--sh-3);display:none}
+.cap-preview .fill{color:#8F857C;text-decoration:line-through;text-decoration-color:rgba(143,133,124,.6)}
+.cap-wrap[data-state=listening] .cap-preview.has{display:block}
+.capsule{display:flex;align-items:center;gap:10px;height:42px;padding:0 8px 0 8px;border-radius:999px;background:rgba(28,24,21,.94);color:#F5EFE8;box-shadow:var(--sh-3);border:1px solid rgba(255,255,255,.06)}
+.cap-style{font-size:12px;padding:3px 9px;border-radius:999px;background:var(--brick);color:#fff;white-space:nowrap}
+.cap-dot{width:8px;height:8px;border-radius:50%;background:#FF5A4E;box-shadow:0 0 0 4px rgba(255,90,78,.18);animation:pulse 1.1s infinite}
+.wave{display:flex;align-items:center;gap:2px;height:22px;width:120px}
+.wave i{flex:1;border-radius:2px;background:#F0D3C6;height:3px;transition:height .08s}
+.cap-time{font:12px var(--mono);color:#BFB3A8;min-width:38px;padding-right:8px}
+.cap-msg{display:none;font-size:13px;padding:0 10px 0 4px;white-space:nowrap}
+.cap-hint{font-size:12px;color:#fff;background:rgba(28,24,21,.6);padding:2px 10px;border-radius:999px}
+.cap-wrap:not([data-state=listening]) .cap-dot,.cap-wrap:not([data-state=listening]) .wave,.cap-wrap:not([data-state=listening]) .cap-time{display:none}
+.cap-wrap:not([data-state=listening]) .cap-msg{display:block}
+.cap-wrap:not([data-state=listening]) .cap-hint{display:none}
+.cap-wrap[data-state=processing] .cap-msg::before{content:"";display:inline-block;width:10px;height:10px;margin-right:8px;border-radius:50%;border:2px solid #F0D3C6;border-right-color:transparent;animation:spin .7s linear infinite;vertical-align:-1px}
+@keyframes spin{to{transform:rotate(360deg)}}
+.cap-wrap[data-state=done] .cap-style{background:var(--ok)}
+.cap-wrap[data-state=warn] .cap-style{background:var(--amber)}
+.cap-wrap[data-state=error] .cap-style{background:#7A2E22}
+
+.sim{background:var(--surface);border-radius:var(--r-lg);box-shadow:var(--sh-1);padding:18px;display:flex;flex-direction:column;gap:14px}
+.sim h3{margin:0;font-size:15px}
+.sim .lbl{font-size:12px;color:var(--ink-3);margin-bottom:6px}
+.seg{display:flex;background:var(--paper);border-radius:9px;padding:3px;gap:2px}
+.seg button{flex:1;padding:6px 0;border-radius:7px;font-size:13px;color:var(--ink-2)}
+.seg button.on{background:var(--surface);color:var(--ink);font-weight:600;box-shadow:var(--sh-1)}
+.keys-sim{display:flex;gap:12px}
+.keycap{user-select:none;touch-action:none;flex:1;height:86px;border-radius:14px;background:linear-gradient(#FFFDFB,#F1EAE1);border:1px solid var(--line-2);box-shadow:0 4px 0 #D6C8B8,0 6px 12px rgba(0,0,0,.08);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;transition:transform .06s,box-shadow .06s}
+.keycap b{font:600 12px var(--mono);color:var(--ink-3)}
+.keycap span{font-weight:600}
+.keycap.down{transform:translateY(3px);box-shadow:0 1px 0 #D6C8B8,0 2px 4px rgba(0,0,0,.08);background:linear-gradient(#FBEDE6,#F5DDD1);border-color:#E7B9A6}
+.keycap.primary span{color:var(--brick)}
+.sim .small-btns{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:8px 14px;border-radius:9px;background:var(--paper);color:var(--ink);font-size:13px;border:1px solid transparent}
+.btn:hover{border-color:var(--line-2)}
+.btn.primary{background:var(--brick);color:#fff}
+.btn.primary:hover{background:var(--brick-600)}
+.btn.ghost{background:transparent;border-color:var(--line)}
+.btn.sm{padding:5px 10px;font-size:12px;border-radius:7px}
+.log{font:12px/1.7 var(--mono);color:var(--ink-2);background:var(--sunk);border-radius:10px;padding:10px;height:150px;overflow:auto;border:1px solid var(--line)}
+.log div b{color:var(--brick);font-weight:600}
+.rules{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:22px}
+.card{background:var(--surface);border-radius:var(--r-lg);box-shadow:var(--sh-1);padding:16px 18px}
+.card h4{margin:0 0 8px;font-size:14px}
+.card ul{margin:0;padding-left:18px;color:var(--ink-2)}
+.card li{margin:3px 0}
+
+/* ---------- main window ---------- */
+.mw{width:1180px;max-width:100%;height:760px;margin:0 auto;background:var(--paper);border-radius:14px;box-shadow:var(--sh-2);display:grid;grid-template-columns:216px 1fr;overflow:hidden;border:1px solid var(--line)}
+.side{background:var(--paper-2);padding:14px 12px;display:flex;flex-direction:column;gap:2px;border-right:1px solid var(--line)}
+.side .who{display:flex;align-items:center;gap:10px;padding:6px 8px 16px}
+.side .who b{display:block;font-size:15px}
+.side .who span{font-size:12px;color:var(--ink-3)}
+.nav{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:9px;color:var(--ink-2);text-align:left;width:100%}
+.nav svg{width:18px;height:18px;flex:none}
+.nav:hover{background:rgba(255,255,255,.55)}
+.nav.on{background:var(--surface);color:var(--ink);font-weight:600;box-shadow:var(--sh-1)}
+.nav.on svg{color:var(--brick)}
+.nav .badge{margin-left:auto;font-size:11px;background:var(--brick);color:#fff;border-radius:999px;padding:0 7px}
+.side .foot{margin-top:auto;background:var(--surface);border-radius:12px;padding:10px 12px;font-size:12px;color:var(--ink-2);box-shadow:var(--sh-1)}
+.side .foot .row{display:flex;align-items:center;gap:8px;margin:3px 0}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--ok);flex:none}
+.dot.off{background:#C9BEB3}.dot.warn{background:var(--amber)}.dot.rec{background:#E5484D}
+.main{display:flex;flex-direction:column;min-width:0}
+.titlebar{height:38px;display:flex;align-items:center;justify-content:flex-end;gap:18px;padding:0 14px;color:var(--ink-3);font-size:13px;-webkit-app-region:drag}
+.page{display:none;padding:4px 28px 28px;overflow:auto;flex:1}
+.page.on{display:block}
+.page h1{font-size:22px;margin:0 0 4px}
+.page .sub{color:var(--ink-2);margin:0 0 18px}
+.grid{display:grid;gap:14px}
+.g4{grid-template-columns:repeat(4,1fr)}.g3{grid-template-columns:repeat(3,1fr)}.g2{grid-template-columns:1fr 1fr}
+.panel{background:var(--surface);border-radius:var(--r-lg);box-shadow:var(--sh-1);padding:16px 18px;border:1px solid rgba(0,0,0,.02)}
+.panel h3{margin:0 0 10px;font-size:14px;display:flex;align-items:center;gap:8px}
+.panel h3 .r{margin-left:auto;font-weight:400;font-size:12px;color:var(--ink-3)}
+.stat .k{font-size:12px;color:var(--ink-3)}
+.stat .v{font-size:15px;font-weight:600;margin-top:4px;display:flex;align-items:center;gap:8px}
+.stat .d{font-size:12px;color:var(--ink-2);margin-top:2px}
+.hero{display:flex;align-items:center;gap:26px;background:linear-gradient(120deg,#2A2320,#3A2B25);color:#F6EEE6;border-radius:var(--r-lg);padding:22px 26px;margin-bottom:14px;position:relative;overflow:hidden}
+.hero::after{content:"";position:absolute;right:-60px;top:-60px;width:260px;height:260px;border-radius:50%;background:radial-gradient(closest-side,rgba(189,78,48,.55),transparent)}
+.hero h2{margin:0 0 6px;font-size:22px}
+.hero p{margin:0;color:#CDBFB2}
+.hero .chips{display:flex;gap:8px;margin-top:12px}
+.chip{display:inline-flex;align-items:center;gap:6px;font-size:12px;padding:3px 10px;border-radius:999px;background:var(--paper);color:var(--ink-2);border:1px solid var(--line)}
+.chip.dark{background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.12);color:#EADFD4}
+.chip.brick{background:var(--brick-soft);border-color:#F0C9B8;color:var(--brick-600)}
+.chip.ok{background:var(--ok-soft);border-color:#BFE3CF;color:var(--ok)}
+.chip.amber{background:var(--amber-soft);border-color:#EED7AE;color:var(--amber)}
+.chip.on{background:var(--brick);border-color:var(--brick);color:#fff}
+.mini-key{width:76px;height:76px;border-radius:16px;background:linear-gradient(#FFFDFB,#EFE6DC);color:var(--brick);display:grid;place-items:center;font-weight:700;box-shadow:0 5px 0 #CDBBA8;flex:none;z-index:1}
+.banner{display:flex;align-items:center;gap:12px;background:var(--amber-soft);border:1px solid #EED7AE;color:#6B4A12;border-radius:12px;padding:10px 14px;margin-bottom:14px}
+.banner .btn{margin-left:auto}
+.banner.ok{background:var(--ok-soft);border-color:#BFE3CF;color:#1F5A40}
+.big{font-size:26px;font-weight:700;letter-spacing:-.5px}
+.hist-item{display:grid;grid-template-columns:40px 1fr auto;gap:14px;padding:14px 4px;border-top:1px solid var(--line);align-items:start}
+.hist-item:first-child{border-top:0}
+.play{width:34px;height:34px;border-radius:50%;background:var(--brick-soft);color:var(--brick);display:grid;place-items:center}
+.play.on{background:var(--brick);color:#fff}
+.hist-meta{display:flex;gap:8px;align-items:center;font-size:12px;color:var(--ink-3);margin-bottom:4px;flex-wrap:wrap}
+.hist-text{white-space:pre-wrap}
+.hist-raw{display:none;margin-top:8px;padding:8px 10px;border-radius:8px;background:var(--sunk);border:1px dashed var(--line-2);font-size:13px;color:var(--ink-2)}
+.hist-item.open .hist-raw{display:block}
+.mwave{display:flex;gap:2px;align-items:center;height:20px;margin-top:8px}
+.mwave i{width:3px;border-radius:2px;background:#E5C6B8}
+.mwave i.p{background:var(--brick)}
+.hist-actions{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;max-width:240px}
+.toolbar{display:flex;gap:10px;align-items:center;margin-bottom:12px}
+.search{flex:1;max-width:340px;display:flex;align-items:center;gap:8px;background:var(--surface);border:1px solid var(--line);border-radius:9px;padding:7px 12px;color:var(--ink-3)}
+
+/* keyboard page */
+.kb-wrap{display:grid;grid-template-columns:minmax(0,1fr) 290px;gap:14px}
+.device-stage{background:radial-gradient(600px 300px at 50% 40%,#fff,var(--sunk));border-radius:var(--r-lg);border:1px solid var(--line);padding:26px 20px 18px;display:flex;flex-direction:column;align-items:center}
+.device{background:linear-gradient(#3A332E,#231E1B);border-radius:26px;padding:18px 22px 22px;box-shadow:0 24px 40px rgba(30,20,14,.28),inset 0 1px 0 rgba(255,255,255,.08);display:grid;grid-template-columns:auto 92px;gap:16px;align-items:center}
+.leds{grid-column:1/-1;display:flex;gap:10px;justify-content:center;margin-bottom:-4px}
+.leds i{width:20px;height:4px;border-radius:2px;background:#F2B8A2;box-shadow:0 0 10px rgba(242,140,110,.8)}
+.kgrid{display:grid;grid-template-columns:repeat(4,82px);gap:9px}
+.dk{height:86px;border-radius:14px;background:linear-gradient(#FFFDFB,#ECE3D8);box-shadow:0 4px 0 #BDAE9F;padding:8px 9px;display:flex;flex-direction:column;justify-content:space-between;text-align:left;position:relative;transition:transform .08s,box-shadow .15s}
+.dk:hover{transform:translateY(-1px)}
+.dk .n{font:600 10px var(--mono);color:var(--ink-3)}
+.dk .a{font-weight:600;font-size:13px;line-height:1.3}
+.dk .c{font-size:10px;color:var(--ink-3)}
+.dk.voice .a{color:var(--brick)}
+.dk.sel{box-shadow:0 4px 0 #BDAE9F,0 0 0 3px var(--brick)}
+.dk .draft{position:absolute;right:8px;top:8px;width:8px;height:8px;border-radius:50%;background:var(--amber);display:none}
+.dk.changed .draft{display:block}
+.knob{width:90px;height:90px;border-radius:50%;background:conic-gradient(from 0deg,#5A514B,#2A2420,#5A514B,#2A2420,#5A514B);box-shadow:0 6px 0 #14100E,inset 0 0 0 6px rgba(0,0,0,.25);display:grid;place-items:center;color:#D8CCC0;font-size:11px;text-align:center;cursor:pointer}
+.knob.sel{outline:3px solid var(--brick);outline-offset:4px}
+.conn{display:flex;gap:8px;margin-top:18px;flex-wrap:wrap;justify-content:center}
+.inspector{display:flex;flex-direction:column;gap:12px}
+.lib-cat{font-size:12px;color:var(--ink-3);margin:10px 0 6px}
+.lib{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.lib button{padding:8px 10px;border-radius:9px;background:var(--sunk);border:1px solid var(--line);text-align:left;font-size:13px}
+.lib button.on{border-color:var(--brick);background:var(--brick-ghost);color:var(--brick-600);font-weight:600}
+.syncbar{display:flex;align-items:center;gap:12px;margin-top:14px;background:var(--surface);border-radius:12px;padding:10px 14px;box-shadow:var(--sh-1)}
+.syncbar .btn{margin-left:auto}
+.field{display:flex;flex-direction:column;gap:6px;margin-bottom:12px}
+.field label{font-size:12px;color:var(--ink-3)}
+.input{background:var(--sunk);border:1px solid var(--line);border-radius:9px;padding:8px 10px;font:inherit;color:var(--ink);width:100%}
+textarea.input{resize:vertical;min-height:110px;line-height:1.6}
+
+/* styles page */
+.st-wrap{display:grid;grid-template-columns:260px 1fr;gap:16px}
+.st-list{display:flex;flex-direction:column;gap:6px}
+.st{display:flex;gap:10px;align-items:flex-start;padding:11px 12px;border-radius:12px;background:var(--surface);border:1px solid var(--line);text-align:left;width:100%}
+.st.on{border-color:var(--brick);box-shadow:0 0 0 3px var(--brick-ghost)}
+.st .ic{width:30px;height:30px;border-radius:9px;background:var(--brick-soft);color:var(--brick);display:grid;place-items:center;font-weight:700;flex:none}
+.st b{display:block;font-size:14px}
+.st span{font-size:12px;color:var(--ink-3)}
+.range{display:flex;gap:6px}
+.range button{flex:1;padding:8px;border-radius:9px;border:1px solid var(--line);background:var(--sunk);font-size:13px}
+.range button.on{border-color:var(--brick);background:var(--brick-ghost);color:var(--brick-600);font-weight:600}
+.compare{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.compare .box{border-radius:12px;padding:12px;background:var(--sunk);border:1px solid var(--line);white-space:pre-wrap;font-size:13px;min-height:150px}
+.compare .box.out{background:#fff;border-color:#F0C9B8}
+
+/* dict */
+table{width:100%;border-collapse:collapse}
+th,td{text-align:left;padding:9px 8px;border-bottom:1px solid var(--line);font-size:13px}
+th{color:var(--ink-3);font-weight:500;font-size:12px}
+td .arrow{color:var(--ink-3);margin:0 6px}
+
+/* meeting */
+.route{display:flex;align-items:center;gap:0;margin:8px 0 6px}
+.node{flex:1;background:var(--sunk);border:1px solid var(--line);border-radius:12px;padding:10px 12px;min-width:0}
+.node b{display:block;font-size:13px}
+.node span{font-size:11px;color:var(--ink-3)}
+.node.hot{background:var(--brick-ghost);border-color:#F0C9B8}
+.link{width:34px;height:2px;background:var(--line-2);position:relative;flex:none}
+.link::after{content:"";position:absolute;right:-1px;top:-4px;border:5px solid transparent;border-left-color:var(--line-2)}
+.link.live{background:var(--brick)}
+.link.live::after{border-left-color:var(--brick)}
+.meter{height:8px;border-radius:4px;background:var(--paper-2);overflow:hidden}
+.meter i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--ok),#8BC34A 70%,var(--amber));border-radius:4px;transition:width .1s}
+.switch{width:40px;height:23px;border-radius:999px;background:#D6CBBF;position:relative;flex:none;transition:background .15s}
+.switch::after{content:"";position:absolute;left:3px;top:3px;width:17px;height:17px;border-radius:50%;background:#fff;box-shadow:var(--sh-1);transition:left .15s}
+.switch.on{background:var(--brick)}
+.switch.on::after{left:20px}
+.opt{display:flex;align-items:center;gap:14px;padding:11px 0;border-top:1px solid var(--line)}
+.opt:first-of-type{border-top:0}
+.opt .t{flex:1}
+.opt .t b{display:block;font-weight:500}
+.opt .t span{font-size:12px;color:var(--ink-3)}
+.sel-mock{display:inline-flex;align-items:center;gap:8px;padding:6px 10px;border-radius:8px;border:1px solid var(--line);background:var(--sunk);font-size:13px;white-space:nowrap}
+.sel-mock::after{content:"▾";color:var(--ink-3)}
+.checklist li{margin:6px 0}
+.checklist{padding-left:20px;margin:6px 0 0;color:var(--ink-2)}
+
+/* spec */
+.sw{display:grid;grid-template-columns:repeat(6,1fr);gap:10px}
+.sw div{border-radius:12px;height:86px;padding:10px;display:flex;flex-direction:column;justify-content:flex-end;font-size:12px;box-shadow:var(--sh-1)}
+.sw div b{font:600 12px var(--mono)}
+.type-row{display:flex;align-items:baseline;gap:18px;padding:8px 0;border-top:1px solid var(--line)}
+.type-row code{font:12px var(--mono);color:var(--ink-3);width:150px;flex:none}
+.cap-static{position:relative;display:flex;flex-direction:column;align-items:flex-start;gap:12px;padding:18px;background:linear-gradient(135deg,#B89A82,#6E574A);border-radius:14px}
+.cap-static .capsule{height:40px}
+.tray-states{display:flex;gap:22px;align-items:center}
+.tray-states div{display:flex;flex-direction:column;align-items:center;gap:8px;font-size:12px;color:var(--ink-2)}
+
+/* ===== v0.2：对齐官方 App 布局 ===== */
+.mw{width:1240px;height:800px;background:#fff;display:flex;flex-direction:column;grid-template-columns:none}
+.mw .panel{box-shadow:none;border:1px solid #EEEAE4}
+.topbar{height:64px;flex:none;display:flex;align-items:center;gap:16px;padding:0 18px 0 22px;border-bottom:1px solid #EFEBE6}
+.tb-brand{display:flex;align-items:center;gap:10px;font-size:16px;white-space:nowrap}
+.tb-sep{width:1px;height:20px;background:var(--line)}
+.tb-tag{font-size:13px;color:var(--ink-2);font-weight:600}
+.tb-nav{margin:0 auto;display:flex;gap:2px;background:#F7F7F7;border:1px solid #EEEBE7;border-radius:14px;padding:4px}
+.tb-nav .nav{width:auto;padding:7px 14px;border-radius:10px;color:#8A847D;gap:7px;font-size:14px;white-space:nowrap}
+.tb-nav .nav:hover{background:rgba(255,255,255,.7)}
+.tb-nav .nav.on{background:#fff;color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.08);font-weight:600}
+.tb-nav .nav svg{width:16px;height:16px}
+.tb-nav .nav .badge{margin-left:2px}
+.tb-right{display:flex;align-items:center;gap:14px;font-size:12px;color:var(--ink-2);white-space:nowrap}
+.tb-status{display:flex;align-items:center;gap:6px}
+.tb-ic{display:grid;place-items:center;color:var(--ink-2)}
+.tb-ic svg{width:18px;height:18px}
+.tb-win{color:var(--ink-3);font-size:13px;padding:0 2px}
+.mw-body{flex:1;min-height:0;position:relative}
+.mw .page{height:100%;padding:0;overflow:hidden}
+.mw .page.pad{padding:26px 30px;overflow:auto}
+.mw .page h1{font-size:26px;margin:0 0 6px}
+.split{display:grid;grid-template-columns:minmax(0,1fr) 340px;height:100%}
+.split-main{padding:24px 30px;overflow:auto;display:flex;flex-direction:column;min-width:0}
+.split-side{background:#FBFAF7;border-left:1px solid #EFEBE6;padding:24px 22px;display:flex;flex-direction:column;min-height:0}
+.side-scroll{flex:1;overflow:auto;margin-top:6px;padding-right:4px;min-height:0}
+.side-foot{margin-top:auto;padding-top:14px;border-top:1px solid #EFEBE6}
+.btn.block{width:100%;padding:11px;font-size:14px}
+.side-h{font-size:15px;margin:0 0 8px;display:flex;align-items:center;gap:8px}
+.side-link{margin-left:auto;font-size:12px;font-weight:400;color:var(--brick)}
+.kv{display:flex;justify-content:space-between;gap:10px;padding:8px 0;border-bottom:1px dashed #ECE7E0;font-size:13px}
+.kv span{color:var(--ink-3)}
+.kv b{font-weight:500;display:flex;align-items:center}
+.rc{padding:9px 0;border-bottom:1px solid #EFEBE6}
+.rc-m{font-size:11px;color:var(--ink-3)}
+.rc-t{font-size:13px;white-space:pre-wrap;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.kb-foot{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--ink-2);border-top:1px solid #EFEBE6;padding-top:12px;margin-top:auto;flex-wrap:wrap}
+.sepdot{color:var(--ink-3)}
+.big small{font-size:14px;font-weight:400;color:var(--ink-3)}
+.play[disabled]{background:#F1EEEA;color:#C3BBB3;cursor:not-allowed}
+.dot{background:#6F8F67}
+
+/* 写实设备：按官方硬件渲染图的比例复刻（机身 2.07:1） */
+.hw-stage{flex:1;display:grid;place-items:center;padding:6px 0 18px;min-height:340px}
+.hw-stage.small{flex:none;min-height:0;padding:0}
+.hw-stage.small .hw{zoom:.66;cursor:pointer}
+.hw{position:relative;width:640px;height:308px;border-radius:40px;background:linear-gradient(180deg,#E7E8E8 0%,#DADBDB 55%,#CBCCCD 100%);box-shadow:inset 0 2px 1px rgba(255,255,255,.95),inset 0 -4px 8px rgba(0,0,0,.10),0 0 0 2px #CACBCC,0 3px 0 3px #B8B9BA,0 34px 50px -14px rgba(40,30,20,.25)}
+.hw-tray{position:absolute;left:46px;top:52px;width:394px;height:204px;border-radius:18px;background:linear-gradient(180deg,#CCCDCE,#C2C3C4);box-shadow:inset 0 2px 6px rgba(0,0,0,.20),inset 0 -1px 0 rgba(255,255,255,.6),0 1px 0 rgba(255,255,255,.85);padding:9px;display:grid;grid-template-columns:repeat(4,1fr);grid-template-rows:1fr 1fr;gap:6px}
+.cap{position:relative;border-radius:9px;background:linear-gradient(180deg,rgba(255,255,255,.55),rgba(196,197,198,.65));box-shadow:inset 0 0 0 1px rgba(255,255,255,.75),inset 0 0 7px rgba(0,0,0,.14),0 1px 2px rgba(0,0,0,.16);padding:0;cursor:pointer;text-align:left;display:block}
+.cap .face{position:absolute;inset:7px;border-radius:5px;background:linear-gradient(180deg,#EBEBEB,#DFDFDF);box-shadow:inset 0 0 0 1px rgba(0,0,0,.06),0 1px 1px rgba(0,0,0,.10);padding:6px 7px;display:flex;flex-direction:column;justify-content:space-between;transition:transform .08s}
+.cap:hover .face{transform:translateY(1px)}
+.cap .n{font:600 9px var(--mono);color:#A29C96}
+.cap .a{font-size:12px;font-weight:600;color:#3A3430;line-height:1.25}
+.cap.voice .a{color:var(--brick)}
+.cap.sel{box-shadow:0 0 0 2.5px var(--brick),inset 0 0 7px rgba(0,0,0,.14)}
+.cap .draft{position:absolute;right:11px;top:11px;width:7px;height:7px;border-radius:50%;background:var(--amber);display:none;z-index:1}
+.cap.changed .draft{display:block}
+.hw-knob{position:absolute;left:460px;top:69px;width:124px;height:124px;border-radius:50%;cursor:pointer;
+  background:repeating-radial-gradient(circle at 50% 50%,rgba(0,0,0,0) 0 1px,rgba(0,0,0,.03) 1px 2px),
+  conic-gradient(from 20deg,#F5F5F6,#D0D1D2 12%,#F2F2F3 25%,#CDCECF 38%,#F5F5F6 50%,#D0D1D2 62%,#F2F2F3 75%,#CDCECF 88%,#F5F5F6);
+  box-shadow:0 0 0 1.5px #9C9D9E,0 0 0 3px #DADBDB,0 7px 12px rgba(0,0,0,.20),inset 0 0 0 2px rgba(255,255,255,.55)}
+.hw-knob.sel{box-shadow:0 0 0 1.5px #9C9D9E,0 0 0 5px var(--brick),0 7px 12px rgba(0,0,0,.2)}
+.hw-leds{position:absolute;left:472px;top:222px;display:flex;gap:16px}
+.hw-leds i{width:9px;height:9px;border-radius:50%;background:#E3E3E4;box-shadow:inset 0 1px 1px rgba(0,0,0,.14);transition:all .2s}
+.hw.rec .hw-leds i{background:#F06A4A;box-shadow:0 0 8px 2px rgba(240,106,74,.65)}
+.hw-mic{position:absolute;left:519px;top:252px;width:6px;height:6px;border-radius:50%;background:#1E1E1E}
+</style>
+</head>
+<body>
+
+<div class="proto-bar">
+  <div class="brand"><div class="logo">B</div>BabeaT Studio <small>交互原型 v0.2 · 对齐官方布局</small></div>
+  <div class="proto-tabs" id="protoTabs">
+    <button data-v="desktop" class="on">① 桌面体验</button>
+    <button data-v="main">② 主窗口</button>
+    <button data-v="spec">③ 设计规范</button>
+  </div>
+</div>
+
+<!-- ================= ① DESKTOP ================= -->
+<section class="view on" id="v-desktop">
+  <div class="view-title"><h2>桌面体验：按住说话，松开即输入</h2><p>按住右侧 KEY1 开始（电脑键盘触发键在原型里用右 Ctrl 模拟）；切换模式、风格后再试。点任务栏右下角的 B 图标打开托盘菜单。</p></div>
+  <div class="desk-row">
+    <div class="desktop" id="desktop">
+      <div class="win2"><b>微信</b><div class="bar"></div><div class="bar" style="width:70%"></div><div class="bar" style="width:85%"></div><div class="bar" style="width:50%"></div></div>
+      <div class="win">
+        <div class="win-bar"><span style="width:14px;height:14px;border-radius:3px;background:#2B579A;display:inline-block"></span>口播稿-第12期.docx — 文档<div class="dots"><span>—</span><span>▢</span><span>✕</span></div></div>
+        <div class="doc" id="doc"><h4>第 12 期 · 为什么我自己做了一个语音键盘</h4><span id="docBody">开场：</span><span class="caret"></span></div>
+      </div>
+
+      <div class="cap-wrap" id="cap" data-state="idle">
+        <div class="cap-preview" id="capPreview"></div>
+        <div class="capsule">
+          <span class="cap-style" id="capStyle">润色</span>
+          <span class="cap-dot"></span>
+          <div class="wave" id="wave"></div>
+          <span class="cap-time" id="capTime">00:00</span>
+          <span class="cap-msg" id="capMsg"></span>
+        </div>
+        <div class="cap-hint" id="capHint">松开结束 · Esc 取消</div>
+      </div>
+
+      <div class="tray-menu" id="trayMenu">
+        <div class="tm-head"><b>BabeaT Studio</b><span id="tmStatus">引擎就绪 · 键盘 USB 已连接</span></div>
+        <div class="lbl" style="font-size:12px;color:var(--ink-3);padding:2px 10px">默认 AI 风格</div>
+        <div class="tm-styles" id="tmStyles"><button data-s="raw">原话</button><button data-s="polish" class="on">润色</button><button data-s="script">口播稿</button></div>
+        <div class="tm-sep"></div>
+        <button class="tm-item" id="tmMeet"><span>会议麦克风</span><span class="switch" id="tmMeetSw"></span></button>
+        <button class="tm-item" data-goto="history"><span>听写记录</span><span class="k">粘贴上一条：KEY4</span></button>
+        <button class="tm-item" data-goto="home"><span>打开主窗口</span></button>
+        <button class="tm-item" data-goto="settings"><span>设置</span></button>
+        <div class="tm-sep"></div>
+        <button class="tm-item"><span>退出</span></button>
+      </div>
+
+      <div class="taskbar">
+        <div class="app" style="background:#fff;display:grid;place-items:center;color:#2B579A;font-weight:700">⊞</div>
+        <div class="app word"></div><div class="app" style="background:#07C160"></div><div class="app" style="background:#2D8CFF"></div>
+        <div class="tray"><span>中</span><span>🔊</span><button class="tray-icon" id="trayIcon" data-s="ready" title="BabeaT Studio">B<i></i></button><span>21:08</span></div>
+      </div>
+    </div>
+
+    <aside class="sim">
+      <h3>模拟操作</h3>
+      <div><div class="lbl">触发方式</div>
+        <div class="seg" id="modeSeg"><button data-m="smart" class="on">智能</button><button data-m="hold">按住说话</button><button data-m="toggle">按一下切换</button></div>
+        <div class="lbl" id="modeDesc" style="margin:6px 0 0">按住 = 按住说话；快速点按 = 连续录音，再按一次结束</div>
+      </div>
+      <div><div class="lbl">KEY1 使用的 AI 风格</div>
+        <div class="seg" id="styleSeg"><button data-s="raw">原话</button><button data-s="polish" class="on">润色</button><button data-s="script">口播稿</button></div>
+      </div>
+      <div class="keys-sim">
+        <div class="keycap primary" id="k1"><b>KEY1</b><span>语音输入</span></div>
+        <div class="keycap" id="k2"><b>KEY2</b><span>口播稿输入</span></div>
+      </div>
+      <div class="small-btns">
+        <button class="btn" id="escBtn">Esc 取消</button>
+        <button class="btn" id="clearBtn">清空文档</button>
+        <button class="btn ghost" id="simFocus">模拟：焦点被切走</button>
+        <button class="btn ghost" id="simMic">模拟：麦克风断开</button>
+      </div>
+      <div><div class="lbl">状态机日志</div><div class="log" id="log"></div></div>
+    </aside>
+  </div>
+
+  <div class="rules">
+    <div class="card"><h4>悬浮条规则</h4><ul>
+      <li>底部居中、置顶、<b>永不抢焦点</b>，上屏目标始终是你原来的窗口</li>
+      <li>左侧显示本次风格；实时预览中的口头禅会被划掉，提示最终会删去</li>
+      <li>录音中 → 处理中 → 已输入（1.8 秒后消失）；出错时停留并可点击</li></ul></div>
+    <div class="card"><h4>触发规则</h4><ul>
+      <li>按下立刻收音，模型已预热常驻；附带 300 ms 预录，不吞第一个字</li>
+      <li>智能模式：按住超过 350 ms 为按住说话；更短为点按，进入连续录音</li>
+      <li>Esc 任何时候取消，不上屏，但仍进入历史（可找回）</li></ul></div>
+    <div class="card"><h4>上屏规则</h4><ul>
+      <li>默认剪贴板粘贴，并恢复原剪贴板、不进入 Win+V 历史</li>
+      <li>目标窗口已变化：不粘贴，改为复制并在悬浮条提示</li>
+      <li>KEY4「粘贴上一条」可随时再次输入最近一条结果</li></ul></div>
+  </div>
+</section>
+
+<!-- ================= ② MAIN WINDOW ================= -->
+<section class="view" id="v-main">
+  <div class="view-title"><h2>主窗口</h2><p>布局对齐官方 App：顶部分段导航、写实设备图、右侧整高面板。关闭 = 隐藏到托盘。</p></div>
+  <div class="mw">
+    <header class="topbar">
+      <div class="tb-brand"><div class="logo">B</div><b>BabeaT Studio</b><span class="tb-sep"></span><span class="tb-tag">EasyInput AI</span></div>
+      <nav class="tb-nav">
+        <button class="nav on" data-p="home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/></svg>概览</button>
+        <button class="nav" data-p="history"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 12h2M8 8v8M12 5v14M16 9v6M20 11v2"/></svg>记录<span class="badge" id="histBadge">6</span></button>
+        <button class="nav" data-p="keyboard"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2.5" y="6" width="19" height="12" rx="3"/><path d="M7 10h.01M11 10h.01M15 10h.01M7 14h10"/></svg>键盘</button>
+        <button class="nav" data-p="styles"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l1.8 4.7L18.5 9.5 13.8 11.3 12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/></svg>AI 风格</button>
+        <button class="nav" data-p="dict"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 4h12v16H6z"/><path d="M9 8h6M9 12h6"/></svg>词库</button>
+        <button class="nav" data-p="meeting"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>会议</button>
+      </nav>
+      <div class="tb-right">
+        <span class="tb-status"><span class="dot"></span>本地引擎就绪</span>
+        <span class="tb-status"><span class="dot off" id="footMeetDot"></span><span id="footMeet">会议麦克风 关闭</span></span>
+        <button class="tb-ic" data-p2="settings" title="设置"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg></button>
+        <span class="tb-win">—</span><span class="tb-win">▢</span><span class="tb-win" title="隐藏到托盘">✕</span>
+      </div>
+    </header>
+
+    <div class="mw-body">
+      <!-- 概览 -->
+      <div class="page on" id="p-home">
+        <div class="split">
+          <div class="split-main">
+            <div class="banner" id="osBanner"><span>⚠</span><div><b>键盘当前为 macOS 模式</b><br><span style="font-size:12px">KEY5–8 的复制、粘贴会发送 Win+C / Win+V，在 Windows 上会打开其他功能。</span></div><button class="btn primary sm" data-fixos>切换为 Windows 模式</button></div>
+            <h1>按住 KEY1 说话，松开即输入</h1>
+            <p class="sub">在任何软件的光标处都能用。快速点按一下可以连续口述长稿，再按一次结束。</p>
+            <div class="hw-stage small"><div class="hw" id="hwHome"></div></div>
+            <div class="grid g3" style="margin-top:18px">
+              <div class="panel stat"><div class="k">今日口述</div><div class="big">3,214 <small>字</small></div><div class="d">18 次 · 最长一段 6 分 12 秒</div></div>
+              <div class="panel stat"><div class="k">相当于打字</div><div class="big">46 <small>分钟</small></div><div class="d">按每分钟 70 字估算</div></div>
+              <div class="panel stat"><div class="k">松开到上屏</div><div class="big">0.38 <small>秒</small></div><div class="d">本地平均 · DeepSeek 首字 1.2 秒</div></div>
+            </div>
+          </div>
+          <aside class="split-side">
+            <h3 class="side-h"><span class="dot"></span>状态</h3>
+            <div class="kv"><span>键盘</span><b>EasyInput AI · USB</b></div>
+            <div class="kv"><span>蓝牙</span><b>已配对 · 备用</b></div>
+            <div class="kv"><span>麦克风</span><b>键盘麦克风 · 16 kHz</b></div>
+            <div class="kv"><span>识别引擎</span><b>本地 · 常驻 612 MB</b></div>
+            <div class="kv"><span>AI</span><b>DeepSeek · deepseek-chat</b></div>
+            <div class="kv"><span>会议麦克风</span><b><span class="dot off" id="homeMeetDot" style="display:inline-block;margin-right:6px"></span><span id="homeMeet">关闭</span></b></div>
+            <h3 class="side-h" style="margin-top:22px">最近记录<a href="#" data-goto="history" class="side-link">全部 →</a></h3>
+            <div id="recent"></div>
+            <div class="side-foot"><button class="btn primary block" data-goto="meeting">开启会议麦克风</button></div>
+          </aside>
+        </div>
+      </div>
+
+      <!-- 记录 -->
+      <div class="page pad" id="p-history">
+        <h1>听写记录</h1><p class="sub">文字长期保留；录音保留 1 天，期间可重听、重新转写、换风格重写。</p>
+        <div class="toolbar">
+          <div class="search">⌕ <span>搜索文字…</span></div>
+          <span class="chip on">全部</span><span class="chip">口播稿</span><span class="chip">润色</span><span class="chip">原话</span><span class="chip">已取消</span>
+          <span style="margin-left:auto;font-size:12px;color:var(--ink-3)">今日录音 18 段 · 占用 37 MB · 明天此时自动清理</span>
+        </div>
+        <div class="panel" id="histList"></div>
+      </div>
+
+      <!-- 键盘 -->
+      <div class="page" id="p-keyboard">
+        <div class="split">
+          <div class="split-main">
+            <div class="banner" id="osBanner2"><span>⚠</span><div><b>macOS 模式</b> · 复制、粘贴、全选、撤销会发送 Win 组合键。</div><button class="btn primary sm" data-fixos>切换为 Windows 模式</button></div>
+            <h1>键盘</h1>
+            <p class="sub">点击键帽或旋钮，在右侧选择动作。改动先进草稿，确认后一次同步。</p>
+            <div class="hw-stage"><div class="hw" id="hwKb"></div></div>
+            <div class="kb-foot"><span class="dot"></span>USB 已连接<span class="sepdot">·</span><span class="dot"></span>蓝牙已配对<span class="sepdot">·</span><span id="osChip" class="chip amber">macOS 模式</span><span class="sepdot">·</span>固件 BabeaT-1.3（含 F13–F24）<span class="sepdot">·</span>电量 82%</div>
+          </div>
+          <aside class="split-side">
+            <div style="font:600 11px var(--mono);color:var(--ink-3)" id="insKey">KEY1</div>
+            <div style="font-size:20px;font-weight:700;margin:2px 0" id="insName">语音输入</div>
+            <div style="font-size:13px;color:var(--ink-2)" id="insDesc"></div>
+            <div id="insExtra" style="margin-top:14px"></div>
+            <div id="lib" class="side-scroll"></div>
+            <div class="side-foot">
+              <div id="syncText" style="font-size:12px;color:var(--ink-3);margin-bottom:10px">已与键盘同步 · 3 分钟前</div>
+              <button class="btn ghost block">从备份恢复</button>
+              <button class="btn primary block" id="syncBtn" disabled style="opacity:.5;margin-top:8px">同步到键盘</button>
+            </div>
+          </aside>
+        </div>
+      </div>
+
+      <!-- AI 风格 -->
+      <div class="page pad" id="p-styles">
+        <h1>AI 风格</h1><p class="sub">决定说完之后文字怎么被整理。每个风格都可以绑定到一个实体键，说完直接出结果，不用再点发送。</p>
+        <div class="st-wrap">
+          <div class="st-list" id="stList"></div>
+          <div class="grid" style="gap:14px">
+            <div class="panel">
+              <h3 id="stTitle">口播稿</h3>
+              <div class="grid g2" style="gap:12px">
+                <div class="field"><label>改写力度 · 轻=只去口头禅 / 中=理顺句子 / 重=重写结构</label><div class="range" id="strength"><button>轻</button><button class="on">中</button><button>重</button></div></div>
+                <div class="field"><label>输出格式</label><div class="range" id="fmt"><button class="on">按停顿分行</button><button>段落</button><button>分镜表</button></div></div>
+              </div>
+              <div class="field"><label>提示词 · {{voice}} 代表你说的话</label><textarea class="input" id="stPrompt"></textarea></div>
+              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span class="chip brick">绑定：KEY2 按住直接使用</span><span class="chip">流式输出</span><span class="chip">保留口语感</span><button class="btn sm" style="margin-left:auto">用最近一条录音试一下</button></div>
+            </div>
+            <div class="panel"><h3>效果预览<span class="r">基于你最近一条记录</span></h3>
+              <div class="compare"><div class="box" id="cmpIn"></div><div class="box out" id="cmpOut"></div></div></div>
+            <div class="panel"><h3>AI 服务<span class="r">密钥保存在 Windows 凭据管理器</span></h3>
+              <div class="grid g3" style="gap:12px">
+                <div class="field"><label>服务商</label><span class="sel-mock">DeepSeek</span></div>
+                <div class="field"><label>模型</label><span class="sel-mock">deepseek-chat</span></div>
+                <div class="field"><label>API Key</label><input class="input" value="sk-●●●●●●●●  已保存"></div>
+              </div>
+              <div style="font-size:12px;color:var(--ink-3)">接口 https://api.deepseek.com/chat/completions · 流式输出 · 超时 20 秒自动退回原话上屏</div></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 词库 -->
+      <div class="page pad" id="p-dict">
+        <h1>词库</h1><p class="sub">把总是识别错的词教给 Studio。替换在 AI 处理之前生效，本地完成。</p>
+        <div class="grid" style="grid-template-columns:1.4fr 1fr">
+          <div class="panel"><h3>替换规则<span class="r"><button class="btn sm primary">+ 添加</button></span></h3>
+            <table><tr><th>识别成</th><th>改写为</th><th>命中</th><th></th></tr>
+              <tr><td>扣得克斯 <span class="arrow">→</span></td><td><b>Codex</b></td><td>23</td><td style="color:var(--ink-3)">⋯</td></tr>
+              <tr><td>巴比特 / 白比特 <span class="arrow">→</span></td><td><b>BabeaT</b></td><td>41</td><td style="color:var(--ink-3)">⋯</td></tr>
+              <tr><td>一子输入 <span class="arrow">→</span></td><td><b>EasyInput</b></td><td>9</td><td style="color:var(--ink-3)">⋯</td></tr>
+              <tr><td>口播搞 <span class="arrow">→</span></td><td><b>口播稿</b></td><td>6</td><td style="color:var(--ink-3)">⋯</td></tr>
+            </table></div>
+          <div class="grid" style="gap:14px;align-content:start">
+            <div class="panel"><h3>来自记录的建议</h3>
+              <p style="margin:0 0 10px;color:var(--ink-2)">你在上屏后把 <b>「cloud 扣的」</b> 改成了 <b>「Claude Code」</b>，已经 3 次了。</p>
+              <button class="btn primary sm">加入词库</button> <button class="btn sm">忽略</button></div>
+            <div class="panel"><h3>热词<span class="r">提高这些词的识别率</span></h3>
+              <div style="display:flex;gap:6px;flex-wrap:wrap"><span class="chip">口播</span><span class="chip">ESP32</span><span class="chip">分镜</span><span class="chip">VB-CABLE</span><span class="chip">腾讯会议</span><span class="chip brick">+ 添加</span></div></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 会议 -->
+      <div class="page pad" id="p-meeting">
+        <h1>会议麦克风</h1><p class="sub">把键盘麦克风经过降噪后送进会议软件；扬声器仍是你的蓝牙音箱，两者互不影响。</p>
+        <div class="panel" style="display:flex;align-items:center;gap:16px">
+          <div style="flex:1"><b style="font-size:16px" id="meetTitle">会议麦克风已关闭</b><div style="font-size:12px;color:var(--ink-3)" id="meetSub">开启后，在会议软件里把麦克风选为「CABLE Output」</div></div>
+          <div style="width:220px"><div class="meter"><i id="meetLevel"></i></div></div>
+          <span class="switch" id="meetSw"></span>
+        </div>
+        <div class="panel" style="margin-top:14px"><h3>信号路径</h3>
+          <div class="route">
+            <div class="node hot"><b>键盘麦克风</b><span>USB · 蓝牙备用</span></div><div class="link" data-l></div>
+            <div class="node hot"><b>Studio 处理</b><span>降噪 · 增益 · 听写时静音</span></div><div class="link" data-l></div>
+            <div class="node"><b>虚拟麦克风</b><span>CABLE Output</span></div><div class="link" data-l></div>
+            <div class="node"><b>腾讯会议</b><span>麦克风：CABLE Output</span></div><div class="link" data-l></div>
+            <div class="node"><b>蓝牙音箱</b><span>扬声器 · 保持高音质</span></div>
+          </div>
+          <div style="font-size:12px;color:var(--ink-3)">听写和会议共用同一路麦克风；按 KEY1 口述时，会议端自动送静音，松开即恢复。</div>
+        </div>
+        <div class="grid g2" style="margin-top:14px">
+          <div class="panel"><h3>声音处理</h3>
+            <div class="opt"><div class="t"><b>听写时会议自动静音</b><span>开会时口述笔记，对方听不到</span></div><span class="switch on"></span></div>
+            <div class="opt"><div class="t"><b>KEY8 · 会议静音</b><span>键盘灯变红表示已静音</span></div><span class="switch on"></span></div>
+            <div class="opt"><div class="t"><b>背景降噪</b><span>键盘敲击声、风扇声</span></div><span class="sel-mock">标准</span></div>
+            <div class="opt"><div class="t"><b>自动增益</b><span>离键盘远近音量一致</span></div><span class="switch on"></span></div>
+            <div class="opt"><div class="t"><b>回声消除</b><span>音箱声音进麦时再开 · 参考延迟 120 ms</span></div><span class="switch"></span></div>
+          </div>
+          <div class="panel"><h3>腾讯会议这样设置</h3>
+            <ol class="checklist">
+              <li>麦克风选 <b>CABLE Output (VB-Audio Virtual Cable)</b></li>
+              <li>扬声器保持 <b>你的蓝牙音箱</b></li>
+              <li><b style="color:var(--brick)">不要</b>选音箱自带的麦克风或「耳机 / 通话」设备，否则音箱会降成通话音质</li>
+              <li>不想经过 Studio 时，也可以直接选 <b>EasyInput AI Microphone</b>（没有听写静音）</li>
+            </ol>
+            <div class="banner ok" style="margin:12px 0 0"><span>✓</span><div>已检测到 VB-CABLE · 默认扬声器仍是蓝牙音箱</div></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 设置 -->
+      <div class="page pad" id="p-settings">
+        <h1>设置</h1><p class="sub">改动立即生效，自动保存。</p>
+        <div class="grid g2">
+          <div class="panel"><h3>通用</h3>
+            <div class="opt"><div class="t"><b>开机自动启动</b><span>启动后只在托盘，不弹窗</span></div><span class="switch on"></span></div>
+            <div class="opt"><div class="t"><b>关闭窗口时隐藏到托盘</b><span>退出请用托盘菜单</span></div><span class="switch on"></span></div>
+            <div class="opt"><div class="t"><b>开始 / 结束提示音</b><span>很轻的一声</span></div><span class="switch"></span></div>
+          </div>
+          <div class="panel"><h3>触发</h3>
+            <div class="opt"><div class="t"><b>触发方式</b><span>智能：按住=按住说话，点按=连续录音</span></div><div class="seg" style="width:240px"><button class="on">智能</button><button>按住</button><button>切换</button></div></div>
+            <div class="opt"><div class="t"><b>电脑键盘触发键</b><span>没带 EasyInput 时用</span></div><span class="sel-mock">右 Alt</span></div>
+            <div class="opt"><div class="t"><b>单次最长录音</b><span>口播长稿建议 30 分钟</span></div><span class="sel-mock">30 分钟</span></div>
+          </div>
+          <div class="panel"><h3>上屏</h3>
+            <div class="opt"><div class="t"><b>上屏方式</b><span>粘贴最快最稳；个别软件不支持时改为逐字输入</span></div><span class="sel-mock">粘贴并恢复剪贴板</span></div>
+            <div class="opt"><div class="t"><b>不记入 Win+V 剪贴板历史</b></div><span class="switch on"></span></div>
+            <div class="opt"><div class="t"><b>上屏后自动按回车</b><span>聊天软件里等于直接发送，默认关闭</span></div><span class="switch"></span></div>
+          </div>
+          <div class="panel"><h3>识别与隐私</h3>
+            <div class="opt"><div class="t"><b>识别引擎</b><span>SenseVoice 整句 + Zipformer 实时预览，全部本地</span></div><span class="sel-mock">本地</span></div>
+            <div class="opt"><div class="t"><b>启动时预加载模型</b><span>常驻约 600 MB 内存，换来按下即用</span></div><span class="switch on"></span></div>
+            <div class="opt"><div class="t"><b>保存录音</b><span>用于重听与重新转写；文字记录不受影响</span></div><span class="sel-mock">保留 1 天</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= ③ SPEC ================= -->
+<section class="view" id="v-spec">
+  <div class="view-title"><h2>设计规范 · 暖砖 Studio</h2><p>骨架对齐官方 App（白底、顶部分段导航、写实设备图、右侧 #FBFAF7 面板、砖红主按钮）；我们自己的识别点是深色录音悬浮条、口头禅划线预览和状态灯语言。</p></div>
+  <div class="grid g4" style="margin-bottom:14px">
+    <div class="card"><h4>安静不打扰</h4><div style="color:var(--ink-2)">悬浮条只在说话时出现，永不抢焦点；成功提示 1.8 秒自动消失。</div></div>
+    <div class="card"><h4>状态永远可见</h4><div style="color:var(--ink-2)">托盘图标角标、键盘灯、悬浮条三处同步表达同一个状态。</div></div>
+    <div class="card"><h4>键盘即界面</h4><div style="color:var(--ink-2)">配置围绕实体键位展开；常用操作都能在键盘上完成，不用鼠标。</div></div>
+    <div class="card"><h4>文字优先</h4><div style="color:var(--ink-2)">记录与预览以正文为主角，元信息退到灰色小字。</div></div>
+  </div>
+  <div class="panel" style="margin-bottom:14px"><h3>颜色</h3>
+    <div class="sw">
+      <div style="background:var(--brick);color:#fff"><b>#BD4E30</b>砖红 · 主色</div>
+      <div style="background:var(--brick-soft)"><b>#F7E2D8</b>砖红浅</div>
+      <div style="background:var(--paper)"><b>#F7F2EB</b>暖纸 · 背景</div>
+      <div style="background:#FBFAF7"><b>#FBFAF7</b>侧面板（同官方）</div>
+      <div style="background:var(--night);color:#F5EFE8"><b>#1C1815</b>夜墨 · 悬浮条</div>
+      <div style="background:var(--ink);color:#fff"><b>#2B2722</b>墨 · 正文（同官方）</div>
+      <div style="background:var(--ok);color:#fff"><b>#2F7D5B</b>就绪 / 成功</div>
+      <div style="background:var(--amber);color:#fff"><b>#B4741C</b>注意</div>
+      <div style="background:#E5484D;color:#fff"><b>#E5484D</b>录音中</div>
+      <div style="background:#3B82F6;color:#fff"><b>#3B82F6</b>会议中</div>
+      <div style="background:var(--line)"><b>#E7DDD1</b>分隔线</div>
+      <div style="background:var(--ink-3);color:#fff"><b>#978C82</b>次要文字</div>
+    </div></div>
+  <div class="grid g2">
+    <div class="panel"><h3>字体与字号</h3>
+      <div class="type-row"><code>标题 22 / 700</code><span style="font-size:22px;font-weight:700">按住 KEY1 说话</span></div>
+      <div class="type-row"><code>小标题 15 / 600</code><span style="font-size:15px;font-weight:600">会议麦克风</span></div>
+      <div class="type-row"><code>正文 14 / 400</code><span>松开即输入到光标处</span></div>
+      <div class="type-row"><code>注释 12 / 400</code><span style="font-size:12px;color:var(--ink-3)">录音保留 30 天</span></div>
+      <div class="type-row"><code>键位 等宽 11</code><span style="font:600 11px var(--mono);color:var(--ink-3)">KEY1 · F13</span></div>
+      <div style="font-size:12px;color:var(--ink-3);margin-top:8px">Segoe UI Variable + 微软雅黑 UI；圆角 8 / 12 / 18；阴影只用两级。</div>
+    </div>
+    <div class="panel"><h3>组件</h3>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px"><button class="btn primary">主按钮</button><button class="btn">次按钮</button><button class="btn ghost">描边</button><span class="switch on"></span><span class="switch"></span></div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px"><span class="chip">普通</span><span class="chip brick">风格</span><span class="chip ok">已连接</span><span class="chip amber">注意</span><span class="chip on">选中</span></div>
+      <div class="tray-states">
+        <div><span class="tray-icon" data-s="ready">B<i></i></span>就绪</div>
+        <div><span class="tray-icon" data-s="rec">B<i></i></span>录音中</div>
+        <div><span class="tray-icon" data-s="busy">B<i></i></span>处理中</div>
+        <div><span class="tray-icon" data-s="meet">B<i></i></span>会议中</div>
+        <div><span class="tray-icon" style="background:#9C9087">B<i style="background:#C9BEB3"></i></span>未连接</div>
+      </div>
+    </div>
+  </div>
+  <div class="panel" style="margin-top:14px"><h3>悬浮条四种状态</h3>
+    <div class="cap-static">
+      <div class="capsule"><span class="cap-style">口播稿</span><span class="cap-dot"></span><div class="wave" style="width:110px"><i style="height:6px"></i><i style="height:14px"></i><i style="height:9px"></i><i style="height:18px"></i><i style="height:12px"></i><i style="height:20px"></i><i style="height:8px"></i><i style="height:15px"></i><i style="height:5px"></i><i style="height:11px"></i><i style="height:17px"></i><i style="height:7px"></i></div><span class="cap-time">00:07</span></div>
+      <div class="capsule"><span class="cap-style">口播稿</span><span style="font-size:13px;padding-right:12px">AI 整理中…</span></div>
+      <div class="capsule"><span class="cap-style" style="background:var(--ok)">✓</span><span style="font-size:13px;padding-right:12px">已输入到「口播稿-第12期」· 86 字</span></div>
+      <div class="capsule"><span class="cap-style" style="background:var(--amber)">!</span><span style="font-size:13px;padding-right:12px">目标窗口已切换 · 已复制，Ctrl+V 粘贴</span></div>
+    </div></div>
+</section>
+
+<script>
+const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+
+/* ---------- views & nav ---------- */
+function showView(v){$$('#protoTabs button').forEach(b=>b.classList.toggle('on',b.dataset.v===v));$$('.view').forEach(x=>x.classList.toggle('on',x.id==='v-'+v));window.scrollTo(0,0)}
+$$('#protoTabs button').forEach(b=>b.onclick=()=>showView(b.dataset.v));
+function showPage(p){showView('main');$$('.nav').forEach(n=>n.classList.toggle('on',n.dataset.p===p));$$('.page').forEach(x=>x.classList.toggle('on',x.id==='p-'+p))}
+$$('.nav').forEach(n=>n.onclick=()=>showPage(n.dataset.p));
+document.addEventListener('click',e=>{const q=e.target.closest('[data-p2]');if(q){showPage(q.dataset.p2);return}const g=e.target.closest('[data-goto]');if(g){e.preventDefault();$('#trayMenu').classList.remove('on');showPage(g.dataset.goto)}});
+$$('.switch').forEach(s=>{if(!s.id)s.onclick=()=>s.classList.toggle('on')});
+$$('.seg,.range').forEach(g=>g.addEventListener('click',e=>{const b=e.target.closest('button');if(!b||g.id==='modeSeg'||g.id==='styleSeg')return;[...g.children].forEach(c=>c.classList.toggle('on',c===b))}));
+
+/* ---------- data ---------- */
+const STYLE_NAME={raw:'原话',polish:'润色',script:'口播稿'};
+const SPOKEN='嗯那个大家好，今天我们来聊一下，就是，为什么我会自己做一个语音键盘。呃，其实原因很简单，我每天要写口播稿，打字太慢了，然后说出来的东西呢，反而更自然。';
+const OUT={
+  raw:'大家好，今天我们来聊一下为什么我会自己做一个语音键盘。其实原因很简单，我每天要写口播稿，打字太慢了，说出来的东西反而更自然。',
+  polish:'大家好，今天聊聊我为什么要自己做一个语音键盘。原因很简单：我每天都要写口播稿，打字太慢，而说出来的内容反而更自然。',
+  script:'大家好，今天聊一个话题——\n我为什么要自己做一个语音键盘？\n原因很简单：\n我每天都要写口播稿，打字太慢了。\n而说出来的东西，反而更自然。'
+};
+const FILLERS=['嗯','那个','就是，','呃，','然后','呢'];
+let history=[
+  {t:'20:41',app:'口播稿-第12期',dur:'1:12',style:'script',text:'先说结论：\n这个键盘最有用的不是按键，\n是那颗麦克风。',raw:'嗯先说结论吧，这个键盘最有用的其实不是按键，是那颗麦克风。'},
+  {t:'19:58',app:'微信',dur:'0:06',style:'polish',text:'好的，明早十点我把稿子发你。',raw:'好的那个明早十点我把稿子发你'},
+  {t:'18:20',app:'腾讯会议 · 会中笔记',dur:'0:21',style:'raw',text:'蓝牙转发 33 秒断流，需要复现一次，记录时间点。',raw:'呃蓝牙转发三十三秒断流，需要复现一次，记录一下时间点'},
+  {t:'16:05',app:'VS Code',dur:'0:09',style:'raw',text:'把 Codex 的输出整理成任务清单。',raw:'把扣得克斯的输出整理成任务清单'},
+  {t:'15:47',app:'已取消',dur:'0:03',style:'polish',text:'（按 Esc 取消，未上屏）',raw:'等一下我重新说'},
+  {t:'昨天 22:10',app:'口播稿-第11期',dur:'3:40',style:'script',text:'今天不聊参数，\n只聊一个问题：\n语音输入到底能不能写稿？',raw:'嗯今天不聊参数啊，只聊一个问题，就是语音输入到底能不能写稿',exp:true}
+];
+
+/* ---------- desktop sim ---------- */
+const cap=$('#cap'),wave=$('#wave'),log=$('#log');
+for(let i=0;i<26;i++)wave.appendChild(document.createElement('i'));
+let mode='smart',style='polish',state='idle',latched=false,pressAt=0,startAt=0,revealed=0,timer=null,waveRAF=null,activeStyle='polish',hideT=null,simFocus=false,simMic=false;
+function L(msg){const d=document.createElement('div');const t=new Date().toTimeString().slice(0,8);d.innerHTML=`${t}  ${msg}`;log.prepend(d)}
+function setTray(s){$('#trayIcon').dataset.s=s;$$('.hw').forEach(h=>h.classList.toggle('rec',s==='rec'))}
+function setCap(s,msg){state=s;cap.dataset.state=s;if(msg!==undefined)$('#capMsg').textContent=msg;cap.classList.toggle('show',s!=='idle')}
+function esc(s){return s.replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]))}
+function renderPreview(){
+  const txt=SPOKEN.slice(0,revealed);const shown=txt.length>46?'…'+txt.slice(-46):txt;
+  let html=esc(shown);FILLERS.forEach(f=>{html=html.split(f).join(`<span class="fill">${f}</span>`)});
+  const p=$('#capPreview');p.innerHTML=html;p.classList.toggle('has',revealed>0);
+}
+function animWave(){wave.querySelectorAll('i').forEach((b,i)=>{const v=state==='listening'?Math.max(3,Math.abs(Math.sin(Date.now()/180+i*.7))*20*Math.random()+3):3;b.style.height=v+'px'});waveRAF=requestAnimationFrame(animWave)}
+function hint(){const h=$('#capHint');if(mode==='hold')h.textContent='松开结束 · Esc 取消';else if(mode==='toggle'||latched)h.textContent='连续录音中 · 再按一次结束 · Esc 取消';else h.textContent='按住说话中 · 松开结束'}
+function start(st){
+  clearTimeout(hideT);
+  if(simMic){simMic=false;$('#simMic').classList.remove('on');setCap('error','键盘麦克风未连接 · 点击查看');$('#capStyle').textContent='!';setTray('ready');L('<b>错误</b> 麦克风未连接，未开始录音');hideT=setTimeout(()=>setCap('idle'),2600);return}
+  activeStyle=st;latched=false;revealed=0;startAt=Date.now();
+  $('#capStyle').textContent=STYLE_NAME[st];setCap('listening');hint();renderPreview();setTray('rec');
+  if(!waveRAF)animWave();
+  timer=setInterval(()=>{if(revealed<SPOKEN.length){revealed++;renderPreview()}const s=Math.floor((Date.now()-startAt)/1000);$('#capTime').textContent=`00:${String(s).padStart(2,'0')}`},90);
+  L(`<b>开始</b> 收音（风格：${STYLE_NAME[st]}，含 300 ms 预录）`);
+}
+function finish(cancel){
+  clearInterval(timer);const dur=((Date.now()-startAt)/1000).toFixed(1);
+  if(cancel){setCap('warn','已取消 · 记录已保存，可在历史找回');$('#capStyle').textContent='Esc';setTray('ready');L('<b>取消</b> 未上屏');pushHist('已取消',dur,'（按 Esc 取消，未上屏）');hideT=setTimeout(()=>setCap('idle'),1800);return}
+  if(revealed<10){setCap('warn','没有听到说话');$('#capStyle').textContent='…';setTray('ready');L('<b>结束</b> 时长太短，未上屏');hideT=setTimeout(()=>setCap('idle'),1500);return}
+  const ai=activeStyle!=='raw';setCap('processing',ai?`AI 整理中 · ${STYLE_NAME[activeStyle]}`:'识别中…');setTray('busy');
+  L(`<b>结束</b> 录音 ${dur}s → ${ai?'本地识别 + AI 风格（流式）':'本地识别'}`);
+  setTimeout(()=>{
+    let out=OUT[activeStyle];const frac=revealed/SPOKEN.length;
+    if(frac<.95){out=out.slice(0,Math.max(8,Math.round(out.length*frac)));const m=Math.max(out.lastIndexOf('。'),out.lastIndexOf('，'),out.lastIndexOf('\n'),out.lastIndexOf('：'));if(m>6)out=out.slice(0,m+1)}
+    if(simFocus){simFocus=false;$('#simFocus').classList.remove('on');setCap('warn','目标窗口已切换 · 已复制，Ctrl+V 粘贴');$('#capStyle').textContent='!';L('<b>上屏</b> 焦点已变化 → 改为复制');}
+    else{insert(out);setCap('done',`已输入到「口播稿-第12期」· ${out.replace(/\n/g,'').length} 字`);$('#capStyle').textContent='✓';L(`<b>上屏</b> 粘贴 ${out.length} 字，剪贴板已恢复`)}
+    pushHist('口播稿-第12期',dur,out);setTray('ready');hideT=setTimeout(()=>setCap('idle'),1800);
+  },ai?1100:350);
+}
+function insert(text){const s=document.createElement('span');s.className='ins';s.textContent=(activeStyle==='script'?'\n':'')+text;$('#docBody').appendChild(s);setTimeout(()=>s.classList.add('settled'),60)}
+function pushHist(app,dur,text){const s=Math.round(dur);history.unshift({t:new Date().toTimeString().slice(0,5),app,dur:`0:${String(s).padStart(2,'0')}`,style:activeStyle,text,raw:SPOKEN.slice(0,revealed)});renderHist()}
+
+function down(st,el){el.classList.add('down');pressAt=Date.now();
+  if(state==='listening'){if(mode==='toggle'||latched){L('再次按下 → 结束');finish(false)}return}
+  if(state==='processing')return;
+  start(st);
+}
+function up(el){el.classList.remove('down');if(state!=='listening')return;
+  const held=Date.now()-pressAt;
+  if(mode==='hold'){L(`松开（按住 ${held} ms）→ 结束`);finish(false)}
+  else if(mode==='toggle'){if(!latched){latched=true;L('点按 → 连续录音');hint()}}
+  else{if(latched)return;if(held<350){latched=true;L(`点按 ${held} ms < 350 ms → 切换为连续录音`);hint()}else{L(`按住 ${held} ms → 松开结束`);finish(false)}}
+}
+function bindKey(el,getStyle){let isDown=false;
+  el.addEventListener('pointerdown',e=>{e.preventDefault();isDown=true;el.setPointerCapture(e.pointerId);down(getStyle(),el)});
+  el.addEventListener('pointerup',()=>{if(isDown){isDown=false;up(el)}});
+  el.addEventListener('pointercancel',()=>{if(isDown){isDown=false;up(el)}});
+}
+bindKey($('#k1'),()=>style);bindKey($('#k2'),()=>'script');
+let rctl=false;
+document.addEventListener('keydown',e=>{if(!$('#v-desktop').classList.contains('on'))return;
+  if(e.code==='ControlRight'&&!rctl){rctl=true;down(style,$('#k1'))}
+  if(e.key==='Escape'&&state==='listening'){finish(true)}});
+document.addEventListener('keyup',e=>{if(e.code==='ControlRight'&&rctl){rctl=false;up($('#k1'))}});
+$('#escBtn').onclick=()=>{if(state==='listening')finish(true)};
+$('#clearBtn').onclick=()=>{$('#docBody').textContent='开场：'};
+$('#simFocus').onclick=e=>{simFocus=!simFocus;e.target.classList.toggle('on',simFocus);e.target.textContent=simFocus?'下次：焦点被切走 ✓':'模拟：焦点被切走'};
+$('#simMic').onclick=e=>{simMic=!simMic;e.target.classList.toggle('on',simMic);e.target.textContent=simMic?'下次：麦克风断开 ✓':'模拟：麦克风断开'};
+const MODE_DESC={smart:'按住 = 按住说话；快速点按 = 连续录音，再按一次结束',hold:'按住说话，松开立即结束并上屏',toggle:'按一下开始，再按一下结束，适合长篇口播'};
+$('#modeSeg').onclick=e=>{const b=e.target.closest('button');if(!b)return;mode=b.dataset.m;$$('#modeSeg button').forEach(x=>x.classList.toggle('on',x===b));$('#modeDesc').textContent=MODE_DESC[mode];L(`触发方式 → ${b.textContent}`)};
+function setStyle(s){style=s;$$('#styleSeg button').forEach(x=>x.classList.toggle('on',x.dataset.s===s));$$('#tmStyles button').forEach(x=>x.classList.toggle('on',x.dataset.s===s))}
+$('#styleSeg').onclick=e=>{const b=e.target.closest('button');if(b){setStyle(b.dataset.s);L(`KEY1 风格 → ${b.textContent}`)}};
+$('#tmStyles').onclick=e=>{const b=e.target.closest('button');if(b)setStyle(b.dataset.s)};
+$('#trayIcon').onclick=e=>{e.stopPropagation();$('#trayMenu').classList.toggle('on')};
+$('#desktop').addEventListener('click',e=>{if(!e.target.closest('#trayMenu')&&!e.target.closest('#trayIcon'))$('#trayMenu').classList.remove('on')});
+cap.addEventListener('click',()=>{if(state==='error'){showPage('settings')}});
+L('Studio 已在托盘运行 · 模型已预热');
+
+/* ---------- meeting toggle ---------- */
+let meetOn=false,meetT=null;
+function setMeet(on){meetOn=on;$('#meetSw').classList.toggle('on',on);$('#tmMeetSw').classList.toggle('on',on);
+  $('#meetTitle').textContent=on?'会议麦克风已开启':'会议麦克风已关闭';
+  $('#meetSub').textContent=on?'正在向 CABLE Output 转发 · 腾讯会议已在使用':'开启后，在会议软件里把麦克风选为「CABLE Output」';
+  $('#homeMeet').textContent=on?'开启 · 腾讯会议使用中':'关闭';$('#footMeet').textContent=on?'会议麦克风 开启':'会议麦克风 关闭';
+  ['#homeMeetDot','#footMeetDot'].forEach(s=>$(s).classList.toggle('off',!on));
+  $$('[data-l]').forEach(l=>l.classList.toggle('live',on));
+  if(state==='idle')setTray(on?'meet':'ready');
+  clearInterval(meetT);if(on)meetT=setInterval(()=>{$('#meetLevel').style.width=(state==='listening'?0:20+Math.random()*55)+'%'},120);else $('#meetLevel').style.width='0';
+}
+$('#meetSw').onclick=()=>setMeet(!meetOn);$('#tmMeet').onclick=()=>setMeet(!meetOn);
+
+/* ---------- OS mode fix ---------- */
+$$('[data-fixos]').forEach(b=>b.onclick=()=>{['#osBanner','#osBanner2'].forEach(s=>$(s).style.display='none');const c=$('#osChip');c.className='chip ok';c.textContent='● Windows 模式';});
+
+/* ---------- history ---------- */
+function bars(n,seed){let h='';for(let i=0;i<n;i++){const v=4+Math.abs(Math.sin(i*1.7+seed))*14;h+=`<i style="height:${v}px"></i>`}return h}
+function histHTML(h,i,compact){
+  return `<div class="hist-item" data-i="${i}">
+    <button class="play" ${h.exp?'disabled title="录音已过期（保留 1 天）"':'data-play'}>▶</button>
+    <div><div class="hist-meta"><span>${h.t}</span><span>·</span><span>${h.app}</span><span>·</span><span>${h.dur}</span><span class="chip brick" style="padding:0 8px">${STYLE_NAME[h.style]}</span>${h.exp?'<span>· 录音已过期，文字保留</span>':''}</div>
+      <div class="hist-text">${esc(h.text)}</div>
+      ${compact?'':`${h.exp?'':`<div class="mwave">${bars(48,i)}</div>`}<div class="hist-raw"><b style="font-size:12px;color:var(--ink-3)">识别原文</b><br>${esc(h.raw)}</div>`}
+    </div>
+    <div class="hist-actions">${compact?'<button class="btn sm">复制</button>':'<button class="btn sm">再次粘贴</button><button class="btn sm">复制</button><button class="btn sm" data-raw>原文</button><button class="btn sm">换风格重写</button>'+(h.exp?'':'<button class="btn sm">重新转写</button>')+'<button class="btn sm">加入词典</button>'}</div>
+  </div>`}
+function renderHist(){$('#histList').innerHTML=history.map((h,i)=>histHTML(h,i,false)).join('');$('#recent').innerHTML=history.slice(0,3).map(h=>`<div class="rc"><div class="rc-m">${h.t} · ${h.app} · ${STYLE_NAME[h.style]}</div><div class="rc-t">${esc(h.text)}</div></div>`).join('');$('#histBadge').textContent=history.length;renderCompare()}
+document.addEventListener('click',e=>{
+  const r=e.target.closest('[data-raw]');if(r)r.closest('.hist-item').classList.toggle('open');
+  const p=e.target.closest('[data-play]');if(p){const on=!p.classList.contains('on');$$('[data-play]').forEach(x=>{x.classList.remove('on');x.textContent='▶'});
+    if(on){p.classList.add('on');p.textContent='❚❚';const w=p.parentElement.querySelectorAll('.mwave i');let k=0;const t=setInterval(()=>{if(!p.classList.contains('on')||k>=w.length){clearInterval(t);w.forEach(x=>x.classList.remove('p'));p.classList.remove('on');p.textContent='▶';return}w[k++].classList.add('p')},60)}}
+});
+
+/* ---------- keyboard page ---------- */
+const LIB={
+  '语音':[['voice','语音输入','按住说话 · 默认风格'],['script','口播稿输入','按住说话 · 口播稿风格'],['edit','AI 改写选中','选中文字，按住说出要求'],['trans','翻译输入','说中文，输入英文']],
+  'Studio':[['pastelast','粘贴上一条','再次输入最近一条结果'],['meetmute','会议静音','切换会议麦克风静音'],['stylenext','切换 AI 风格','在常用风格间轮换'],['history','打开记录','打开听写记录']],
+  '编辑（键盘原生）':[['copy','复制','Ctrl+C'],['paste','粘贴','Ctrl+V'],['selectall','全选','Ctrl+A'],['undo','撤销','Ctrl+Z'],['enter','回车','Enter'],['backspace','退格','Backspace']],
+  '自定义':[['hotkey','快捷键…','录制任意组合键'],['text','固定文字…','一键输入一段文字'],['app','打开应用…','启动指定软件'],['none','不使用','']]
+};
+const ALL={};Object.values(LIB).flat().forEach(([id,n,d])=>ALL[id]={n,d});
+const VOICE=new Set(['voice','script','edit','trans']);
+let keymap=['voice','script','edit','pastelast','copy','paste','undo','meetmute'],saved=[...keymap],selKey=0;
+function capsHTML(sel){return `<div class="hw-tray">${keymap.map((a,i)=>`<button class="cap ${VOICE.has(a)?'voice':''} ${i===sel?'sel':''} ${a!==saved[i]?'changed':''}" data-k="${i}"><span class="draft"></span><span class="face"><span class="n">KEY${i+1}</span><span class="a">${ALL[a].n}</span></span></button>`).join('')}</div><div class="hw-knob ${sel===-1?'sel':''}" data-knob title="旋钮"></div><div class="hw-leds"><i></i><i></i><i></i><i></i><i></i></div><div class="hw-mic"></div>`}
+function renderKeys(){
+  $('#hwKb').innerHTML=capsHTML(selKey);$('#hwHome').innerHTML=capsHTML(-2);
+  const a=selKey>=0?keymap[selKey]:null;
+  $('#insKey').textContent=selKey>=0?`KEY${selKey+1}`:'旋钮';
+  $('#insName').textContent=a?ALL[a].n:'旋钮';
+  $('#insDesc').textContent=a?ALL[a].d:'旋转与按压由固件原生处理';
+  $('#insExtra').innerHTML=a&&VOICE.has(a)?`<div class="field" style="margin:0"><label>触发方式</label><div class="seg"><button class="on">跟随全局</button><button>按住</button><button>切换</button></div></div>`:'';
+  $('#lib').innerHTML=selKey>=0?Object.entries(LIB).map(([cat,items])=>`<div class="lib-cat">${cat}</div><div class="lib">${items.map(([id,n])=>`<button data-a="${id}" class="${id===a?'on':''}">${n}</button>`).join('')}</div>`).join('')+`<div style="font-size:11px;color:var(--ink-3);margin-top:12px">语音类按键发送专用键 F13–F16，由 Studio 接管，USB / 蓝牙通用；编辑类由键盘直接发送，Studio 不运行也能用。</div>`:
+    `<div class="lib-cat">旋转</div><div class="lib"><button class="on">滚动</button><button>选择文字</button><button>系统音量</button><button>录音时切换风格</button></div><div class="lib-cat">按下</div><div class="lib"><button class="on">切换横 / 纵滚动</button><button>播放 / 暂停</button></div><div style="font-size:11px;color:var(--ink-3);margin-top:8px">「系统音量」「录音时切换风格」需评估固件支持</div>`;
+  const n=keymap.filter((a,i)=>a!==saved[i]).length;
+  $('#syncText').textContent=n?`草稿：${n} 颗键已修改，尚未同步`:'已与键盘同步 · 3 分钟前';
+  $('#syncBtn').disabled=!n;$('#syncBtn').style.opacity=n?1:.5;
+}
+$('#hwKb').onclick=e=>{const k=e.target.closest('[data-k]');if(k){selKey=+k.dataset.k;renderKeys();return}if(e.target.closest('[data-knob]')){selKey=-1;renderKeys()}};
+$('#hwHome').onclick=()=>showPage('keyboard');
+$('#lib').onclick=e=>{const b=e.target.closest('[data-a]');if(b&&selKey>=0){keymap[selKey]=b.dataset.a;renderKeys()}};
+$('#syncBtn').onclick=()=>{$('#syncText').textContent='正在备份原配置并写入…';setTimeout(()=>{saved=[...keymap];renderKeys();$('#syncText').textContent='✓ 已同步 · 键盘已确认回读一致'},900)};
+
+/* ---------- styles page ---------- */
+const STYLES=[
+  ['raw','原','原话','只去口头禅，完全本地','（本地规则，不调用 AI）'],
+  ['polish','润','润色','修正错字与标点，保留原意','修正错字、标点和口头禅。保留原意及专有名词，只返回正文。\n{{voice}}'],
+  ['script','播','口播稿','按停顿分行，保留口语感','把下面的口述整理成口播稿：\n- 去掉口头禅和重复，保留我的语气和口语感\n- 按说话的停顿分行，每行不超过 20 字\n- 不添加我没说过的观点或数据\n只返回稿子正文。\n{{voice}}'],
+  ['trans','译','翻译成英文','说中文，输出英文','Translate into natural English. Keep product names.\n{{voice}}'],
+  ['wechat','聊','微信回复','自然简短，不加承诺','整理为自然简短的微信回复，保持原意，不添加承诺。\n{{voice}}'],
+  ['custom','+','新建风格','从模板复制或自己写','']
+];
+let selStyle='script';
+function renderStyles(){
+  $('#stList').innerHTML=STYLES.map(([id,ic,n,d])=>`<button class="st ${id===selStyle?'on':''}" data-st="${id}"><span class="ic">${ic}</span><div><b>${n}</b><span>${d}</span></div></button>`).join('');
+  const s=STYLES.find(x=>x[0]===selStyle);$('#stTitle').textContent=s[2];$('#stPrompt').value=s[4];renderCompare();
+}
+function renderCompare(){const h=history.find(x=>x.app!=='已取消')||history[0];$('#cmpIn').textContent='你说的：\n'+SPOKEN;$('#cmpOut').textContent='整理后：\n'+(OUT[selStyle]||OUT.polish)}
+$('#stList').onclick=e=>{const b=e.target.closest('[data-st]');if(b){selStyle=b.dataset.st;renderStyles()}};
+
+renderHist();renderKeys();renderStyles();
+</script>
+</body>
+</html>

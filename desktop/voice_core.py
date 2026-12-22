@@ -6,13 +6,18 @@ import urllib.request
 from pathlib import Path
 from urllib.parse import urlsplit
 import numpy as np
-from recognizer import RATE
+RATE = 16000  # same as recognizer.RATE; kept local so this module needs no ASR runtime
 
-DATA = Path(os.environ["LOCALAPPDATA"]) / "BabeaVoice"
+DATA = Path(os.environ.get("LOCALAPPDATA") or Path.home() / ".local" / "share") / "BabeaVoice"
 DEFAULTS = dict(keys=["听写", "润色", "翻译", "自定义", "未绑定", "未绑定", "未绑定", "结束"],
                 rules="", prompt="整理以下口述，保留原意，只返回正文。\n{{voice}}",
                 url="", model="", device="", ids=[], ns=2, agc=True, echo=False,
-                delay=100, cable="", workflow="词库纠错\n去首尾空白\n复制")
+                delay=100, cable="", workflow="词库纠错\n去首尾空白\n复制",
+                # BabeaT Studio 2 (studio_app.py)
+                trigger_mode="smart", default_flow="clean", triggers={}, prompts={},
+                paste_mode="paste", auto_enter=False, sounds=True, autostart=False,
+                max_minutes=30, meeting_mute_on_dictation=True, ai_url="", ai_model="",
+                onboarded=False)
 PRESETS = {"润色": "修正错字、标点和口头禅。保留原意及技术名词，只返回正文。\n{{voice}}",
            "翻译": "将以下内容翻译成英文，仅返回译文。\n{{voice}}"}
 PRESETS.update({name: instruction + "\n{{voice}}" for name,instruction in [
@@ -31,13 +36,18 @@ PRESETS.update({name: instruction + "\n{{voice}}" for name,instruction in [
 
 def settings():
     path = DATA / "settings.json"
-    return DEFAULTS | (json.loads(path.read_text(encoding="utf-8")) if path.exists() else {})
+    try:
+        saved = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    except (OSError, ValueError):
+        saved = {}
+    return DEFAULTS | (saved if isinstance(saved, dict) else {})
 
 
 def save(config):
     DATA.mkdir(parents=True, exist_ok=True)
     tmp = DATA / "settings.tmp"
-    tmp.write_text(json.dumps({k: config[k] for k in DEFAULTS}, ensure_ascii=False), encoding="utf-8")
+    tmp.write_text(json.dumps({k: config.get(k, DEFAULTS[k]) for k in DEFAULTS}, ensure_ascii=False),
+                   encoding="utf-8")
     tmp.replace(DATA / "settings.json")
 
 
