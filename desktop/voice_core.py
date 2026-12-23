@@ -8,7 +8,8 @@ from urllib.parse import urlsplit
 import numpy as np
 RATE = 16000  # same as recognizer.RATE; kept local so this module needs no ASR runtime
 
-DATA = Path(os.environ.get("LOCALAPPDATA") or Path.home() / ".local" / "share") / "BabeaVoice"
+DATA = (Path(os.environ["BABEAT_DATA_DIR"]) if os.environ.get("BABEAT_DATA_DIR")
+        else Path(os.environ.get("LOCALAPPDATA") or Path.home() / ".local" / "share") / "BabeaVoice")
 DEFAULTS = dict(keys=["听写", "润色", "翻译", "自定义", "未绑定", "未绑定", "未绑定", "结束"],
                 rules="", prompt="整理以下口述，保留原意，只返回正文。\n{{voice}}",
                 url="", model="", device="", ids=[], ns=2, agc=True, echo=False,

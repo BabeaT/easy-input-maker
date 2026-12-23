@@ -173,8 +173,14 @@ class Studio:
 
     # ---------- lifecycle ----------
     def start(self):
-        threading.Thread(target=self._load_engine, name="studio-engine", daemon=True).start()
+        self._start_engine()
         threading.Thread(target=self._housekeeping, name="studio-house", daemon=True).start()
+
+    def _start_engine(self):
+        self.engine_ready.clear()
+        self.engine_state, self.engine_msg = "loading", ""
+        self.emit("engine", self.engine_status())
+        threading.Thread(target=self._load_engine, name="studio-engine", daemon=True).start()
 
     def close(self):
         self.closed.set()
@@ -275,6 +281,8 @@ class Studio:
     def start_session(self, action):
         if self.session:
             return
+        if self.engine_ready.is_set() and self.engine is None:
+            self._start_engine()
         flow = {"bars": "bars", "edit": "edit"}.get(action, self.cfg.get("default_flow") or "clean")
         s = Session(action, flow, self.deps.foreground())
         self.session = s

@@ -7,7 +7,25 @@ import threading
 import numpy as np
 import sherpa_onnx as so
 
-ROOT = Path(os.environ.get("LOCALAPPDATA") or Path.home() / ".local" / "share") / "BabeaVoice" / "Models"
+def model_root():
+    explicit_models = os.environ.get("BABEAT_MODEL_DIR")
+    if explicit_models:
+        return Path(explicit_models)
+    configured = os.environ.get("BABEAT_DATA_DIR")
+    if configured:
+        return Path(configured) / "Models"
+    if os.name == "nt":
+        import ctypes
+
+        folder = ctypes.create_unicode_buffer(32768)
+        shell = ctypes.WinDLL("shell32")
+        # CSIDL_LOCAL_APPDATA is independent of the launcher's environment.
+        if shell.SHGetFolderPathW(None, 0x1C, None, 0, folder) == 0 and folder.value:
+            return Path(folder.value) / "BabeaVoice" / "Models"
+    return Path(os.environ.get("LOCALAPPDATA") or Path.home() / ".local" / "share") / "BabeaVoice" / "Models"
+
+
+ROOT = model_root()
 FINAL = ROOT / "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09"
 LIVE = ROOT / "sherpa-onnx-x-asr-160ms-streaming-zipformer-transducer-zh-en-punct-int8-2026-06-05"
 RATE = 16000
@@ -28,8 +46,12 @@ def _reason(error):
 def _load(folder, files, factory):
     for name in files:
         path = folder / name
-        if not path.is_file() or not path.stat().st_size:
-            raise FileNotFoundError(name)
+        try:
+            size = path.stat().st_size
+        except FileNotFoundError:
+            raise FileNotFoundError(name) from None
+        if not size:
+            raise ValueError(f"{name} is empty")
     return factory()
 
 

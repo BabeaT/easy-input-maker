@@ -16,9 +16,22 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 os.chdir(HERE)
 sys.path.insert(0, str(HERE))
+if "--data-dir" in sys.argv:
+    index = sys.argv.index("--data-dir")
+    if index + 1 == len(sys.argv):
+        raise SystemExit("--data-dir requires a folder")
+    folder = Path(sys.argv[index + 1]).resolve()
+    os.environ["BABEAT_DATA_DIR"] = str(folder)
+    del sys.argv[index:index + 2]
+if "--model-dir" in sys.argv:
+    index = sys.argv.index("--model-dir")
+    if index + 1 == len(sys.argv):
+        raise SystemExit("--model-dir requires a folder")
+    os.environ["BABEAT_MODEL_DIR"] = str(Path(sys.argv[index + 1]).resolve())
+    del sys.argv[index:index + 2]
 
 from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal, Slot  # noqa: E402
-from PySide6.QtGui import QAction, QActionGroup, QColor, QFont, QFontDatabase, QIcon, QPainter, QPixmap  # noqa: E402
+from PySide6.QtGui import QAction, QActionGroup, QColor, QFontDatabase, QIcon, QPainter, QPixmap  # noqa: E402
 from PySide6.QtNetwork import QLocalServer, QLocalSocket  # noqa: E402
 from PySide6.QtWidgets import QApplication, QMainWindow, QMenu, QSystemTrayIcon  # noqa: E402
 
@@ -31,6 +44,8 @@ from machine import VOICE_ACTIONS, DictationMachine  # noqa: E402
 VERSION = "2.0.0-p0"
 APP_KEY = "BabeaT-Studio-2"
 FONTS = HERE / "ui" / "fonts"
+BRAND_ICON = HERE / "ui" / "brand" / "studio.ico"
+BRAND_MARK = HERE / "ui" / "brand" / "studio.png"
 log = logging.getLogger("studio")
 
 
@@ -60,17 +75,12 @@ def tray_icon(state):
     p = QPainter(pm)
     p.setRenderHint(QPainter.Antialiasing)
     p.setPen(Qt.NoPen)
-    p.setBrush(QColor("#141414"))
-    p.drawRoundedRect(4, 4, 56, 56, 12, 12)
-    f = QFont("Anton" if "Anton" in QFontDatabase.families() else "Impact")
-    f.setPixelSize(40)
-    p.setFont(f)
-    p.setPen(QColor("#D8FF3E"))
-    p.drawText(pm.rect().adjusted(0, -2, 0, 0), Qt.AlignCenter, "B")
+    p.setRenderHint(QPainter.SmoothPixmapTransform)
+    p.drawPixmap(pm.rect(), QPixmap(str(BRAND_MARK)))
     dot = {"ready": "#3BB273", "rec": "#FF3B2F", "busy": "#D8FF3E", "live": "#4DA3FF", "off": "#8F897E"}[state]
     p.setBrush(QColor(dot))
-    p.setPen(Qt.NoPen)
-    p.drawEllipse(40, 40, 20, 20)
+    p.setPen(QColor("#141414"))
+    p.drawEllipse(47, 47, 16, 16)
     p.end()
     return QIcon(pm)
 
@@ -205,7 +215,7 @@ class StudioApp:
 
             self.window = Book()
             self.window.setWindowTitle("BabeaT Studio")
-            self.window.setWindowIcon(tray_icon("ready"))
+            self.window.setWindowIcon(QIcon(str(BRAND_ICON)))
             self.window.resize(1320, 880)
             self.window.setMinimumSize(1100, 760)
             view = QWebEngineView(self.window)
@@ -255,10 +265,6 @@ class StudioApp:
     def run(self, cmds):
         for cmd in cmds:
             if cmd[0] == "start":
-                if self.studio.engine_state == "error":
-                    self.machine.finished()
-                    self.capsule.error(self.studio.engine_msg or "识别模型不可用")
-                    continue
                 flow = {"bars": "bars", "edit": "edit"}.get(cmd[1], self.studio.cfg.get("default_flow") or "clean")
                 tag = flows.FLOWS.get(flow, {}).get("tag", "EDIT")
                 self.capsule.start(tag, self.hint())
@@ -331,9 +337,14 @@ class StudioApp:
             elif p.get("result") == "copied":
                 c.warn("HOLD UP", "已复制，Ctrl+V 贴上")
         elif kind == "engine":
+            log.info("model engine state: %s pid=%s", p.get("state", "unknown"), os.getpid())
+            if p.get("state") == "error":
+                log.warning("model load failed pid=%s: %s", os.getpid(), p.get("msg"))
             ok = p.get("state") == "ready"
-            self.tray.setToolTip("BabeaT Studio · " + ("引擎就绪" if ok else p.get("msg") or "模型不可用"))
-            if not ok:
+            loading = p.get("state") == "loading"
+            label = "引擎就绪" if ok else "模型加载中" if loading else p.get("msg") or "模型不可用"
+            self.tray.setToolTip("BabeaT Studio · " + label)
+            if p.get("state") == "error":
                 self.tray.showMessage("BabeaT Studio", p.get("msg") or "模型不可用", QSystemTrayIcon.Warning)
             if self.tray_state in ("off", "ready", "live"):
                 self.set_tray(self.idle_tray_state())
@@ -427,10 +438,14 @@ class StudioApp:
 
 def main():
     setup_logging()
+    if sys.platform == "win32":
+        import ctypes
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("BabeaT.Studio.2")
     QApplication.setAttribute(Qt.AA_ShareOpenGLContexts)
     qapp = QApplication(sys.argv)
     qapp.setQuitOnLastWindowClosed(False)
     qapp.setApplicationName("BabeaT Studio")
+    qapp.setWindowIcon(QIcon(str(BRAND_ICON)))
     tray_only = "--tray" in sys.argv
 
     probe = QLocalSocket()
@@ -445,6 +460,18 @@ def main():
     server.listen(APP_KEY)
 
     load_fonts()
+    from recognizer import LIVE, FINAL
+    log.info("model files at launch: live_tokens=%s final_tokens=%s pid=%s",
+             (LIVE / "tokens.txt").is_file(), (FINAL / "tokens.txt").is_file(), os.getpid())
+    if "--startup-diagnostic" in sys.argv:
+        # Workspace-local evidence remains visible if Windows redirects per-user app data.
+        evidence = HERE / ".venv" / "studio-startup.log"
+        evidence.parent.mkdir(exist_ok=True)
+        handler = RotatingFileHandler(evidence, maxBytes=64_000, backupCount=1, encoding="utf-8")
+        handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+        log.addHandler(handler)
+        log.info("model files at launch: live_tokens=%s final_tokens=%s pid=%s",
+                 (LIVE / "tokens.txt").is_file(), (FINAL / "tokens.txt").is_file(), os.getpid())
     app = StudioApp(qapp, show_window=not tray_only)
 
     def on_connection():

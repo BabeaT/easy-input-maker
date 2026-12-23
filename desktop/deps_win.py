@@ -90,7 +90,8 @@ class WinDeps:
                 exe = Path(sys.executable)
                 pythonw = exe.with_name("pythonw.exe") if exe.name.lower() == "python.exe" else exe
                 script = Path(__file__).with_name("studio_app.py")
-                winreg.SetValueEx(key, RUN_NAME, 0, winreg.REG_SZ, f'"{pythonw}" "{script}" --tray')
+                command = f'"{exe}" --tray' if getattr(sys, "frozen", False) else f'"{pythonw}" "{script}" --tray'
+                winreg.SetValueEx(key, RUN_NAME, 0, winreg.REG_SZ, command)
             else:
                 try:
                     winreg.DeleteValue(key, RUN_NAME)

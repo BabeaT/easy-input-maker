@@ -128,7 +128,7 @@ class Client(Tools):
                 target = core.endpoint(cfg["url"])
             if secret:
                 win32cred.CredWrite(dict(Type=1,TargetName=target,UserName="BabeaVoice",
-                    CredentialBlob=secret.encode("utf-16-le"),Persist=2),0)
+                    CredentialBlob=secret,Persist=2),0)
                 self.fields["secret"].delete(0,"end")
             core.save(cfg)
             self.cfg = cfg

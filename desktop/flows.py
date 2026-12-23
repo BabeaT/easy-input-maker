@@ -133,10 +133,16 @@ def read_key(url):
         blob = win32cred.CredRead(credential_target(url), win32cred.CRED_TYPE_GENERIC)["CredentialBlob"]
     except Exception:
         return None
+    if isinstance(blob,str):
+        return blob or None
     return blob.decode("utf-16-le") or None
 
 
 def write_key(url, secret):
+    import pywintypes
     import win32cred
-    win32cred.CredWrite(dict(Type=1, TargetName=credential_target(url), UserName="BabeaVoice",
-                             CredentialBlob=secret.encode("utf-16-le"), Persist=2), 0)
+    try:
+        win32cred.CredWrite(dict(Type=1, TargetName=credential_target(url), UserName="BabeaVoice",
+                                 CredentialBlob=secret, Persist=2), 0)
+    except pywintypes.error as exc:
+        raise ValueError(f"Windows 凭据管理器无法保存 Key（错误 {exc.winerror}）") from None

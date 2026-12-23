@@ -1,5 +1,11 @@
 # BabeaT Studio
 
+![BabeaT Studio](ui/brand/studio.png)
+
+Windows x64 便携包解压后启动 BabeaTStudio.exe。首次使用运行包内的 setup-models.ps1 准备本地模型，已有完整模型可继续沿用。键盘固件和客户端分开更新。
+
+从源码打包，在 Python 环境安装 requirements.txt 和 PyInstaller 6.22.3，再运行 build-windows.ps1。产物在仓库根目录的 build-studio。备份、录音、密钥和模型权重均在本机数据目录管理。
+
 Windows 本地 AI 语音输入法、八键配置、USB／BLE 麦克风与会议音频转发实验客户端。研发状态与已知故障见根目录 HANDOFF.md。
 
 ## Studio 2（studio_app.py，默认启动）
