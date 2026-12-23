@@ -13,6 +13,7 @@ const pending = {};
 
 function api(method, ...args) {
   return new Promise((res, rej) => {
+    if (!studio && window.previewApi) return window.previewApi(method, args).then(res, rej);
     if (!studio) return rej(new Error('还没连上后端'));
     const id = 'r' + (++seq);
     pending[id] = {res, rej};
@@ -409,6 +410,10 @@ function boot() {
 if (window.qt && window.qt.webChannelTransport) {
   new QWebChannel(qt.webChannelTransport, ch => { studio = ch.objects.studio; studio.push.connect(onEvent); boot(); });
 } else {
-  decorate(document);
-  toast('预览模式：没有连接 Studio 后端', true);
+  // Opened directly in a browser: load the sample-data backend (ui/preview.js).
+  const pv = document.createElement('script');
+  pv.src = 'preview.js';
+  pv.onload = () => { boot(); setTimeout(() => toast('浏览器预览：假数据，不会录音、不会改键盘'), 600); };
+  pv.onerror = () => { decorate(document); toast('预览模式：没有连接 Studio 后端', true); };
+  document.body.appendChild(pv);
 }
