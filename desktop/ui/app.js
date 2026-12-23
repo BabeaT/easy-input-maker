@@ -103,7 +103,11 @@ function entryHTML(e) {
       <button class="act dim" data-del="${e.id}">删除</button></div></div>`;
 }
 function deviceHTML(keys, sel) {
-  const caps = keys.map((k, i) => `<button class="capk ${k.kind === 'voice' ? 'voice' : k.kind === 'studio' ? 'studio' : ''} ${i === sel ? 'sel' : ''} ${PADS.drafts[i] ? 'changed' : ''}" data-k="${i}"><span class="draft"></span><span class="face"><span class="n">PAD ${i + 1}</span><span class="a">${esc((PADS.drafts[i] || k).label)}</span></span></button>`).join('');
+  const caps = keys.map((key, i) => {
+    const draft = PADS.drafts[i];
+    const k = draft || key;
+    return `<button class="capk ${k.kind === 'voice' ? 'voice' : k.kind === 'studio' ? 'studio' : ''} ${i === sel ? 'sel' : ''} ${draft ? 'changed' : ''}" data-k="${i}"><span class="draft"></span><span class="face"><span class="n">PAD ${i + 1}</span><span class="a">${esc(k.label)}</span></span></button>`;
+  }).join('');
   return `<div class="hw-tray">${caps}</div><div class="hw-knob ${sel === -1 ? 'sel' : ''}" data-knob></div><div class="hw-leds"><i></i><i></i><i></i><i></i><i></i></div><div class="hw-mic"></div>`;
 }
 function liveKeys() { return S.kb.keys || FACTORY_KEYS; }
@@ -249,22 +253,53 @@ function renderFlow() {
 }
 
 /* ---------- PADS ---------- */
-const PADS = {sel: 0, drafts: {}};
+const PADS = {sel: 0, drafts: {}, pending: false, error: ''};
+
+async function padJob(method, message, ...args) {
+  if (PADS.pending) return;
+  PADS.pending = true;
+  PADS.error = '';
+  renderPads();
+  try {
+    S.kb = await api(method, ...args);
+    if (method === 'kbSync') PADS.drafts = {};
+    if (method === 'kbRead') {
+      for (const [index, draft] of Object.entries(PADS.drafts)) {
+        const key = S.kb.keys[index];
+        if (key && key.action === draft.action && key.param === draft.param) delete PADS.drafts[index];
+      }
+    }
+    toast(message);
+  } catch (error) {
+    PADS.error = error.message || String(error);
+    toast(PADS.error, true);
+  } finally {
+    PADS.pending = false;
+    renderPads();
+  }
+}
+
 function renderPads() {
-  const keys = liveKeys(), cat = S.catalog;
+  const keys = liveKeys().map(key => {
+    if (S.kb.platform !== 'windows') return key;
+    if (key.action === 'factory_voice') return {...key, kind: 'native', label: '键盘语音快捷键'};
+    if (key.action === 'factory_edit') return {...key, kind: 'native', label: '键盘语音编辑快捷键'};
+    return key;
+  }), cat = S.catalog;
+  const busy = PADS.pending || S.kb.busy;
   const k = PADS.sel >= 0 ? (PADS.drafts[PADS.sel] || keys[PADS.sel]) : null;
   const platform = S.kb.platform ? (S.kb.platform === 'windows' ? 'Windows 模式 ✓' : 'macOS 模式') : '模式未读取';
   fill('#padsL', `${h2('PADS', '键盘')}<p class="sub">这块键盘就是你的打击垫。先「读取键盘」，点 PAD 在右页贴动作，再 SYNC。</p>
     <div style="display:grid;place-items:center;margin:14px 0 10px"><div class="hw" id="hwPads" style="zoom:.78">${deviceHTML(keys, PADS.sel)}</div></div>
     <div class="row" style="font:14px var(--hand);color:var(--ink-2)"><span><span class="tag BARS">ACID</span> 语音（Studio 接管）</span><span><span class="tag CLEAN">BLUE</span> Studio 功能</span><span><span class="tag RAW">WHITE</span> 键盘原生</span></div>
-    <div class="row" style="margin-top:12px"><button class="btn sm fill" id="kbRead" ${S.kb.busy ? 'disabled' : ''}>${S.kb.read ? '重新读取' : '读取键盘（USB）'}</button>
+    <div class="row" style="margin-top:12px"><button class="btn sm fill" id="kbRead" ${busy ? 'disabled' : ''}>${S.kb.read ? '重新读取' : '读取键盘（USB）'}</button>
       <span style="font:14px var(--hand);color:${S.kb.platform === 'macos' ? 'var(--rec)' : 'var(--ink-2)'}">${S.kb.usb ? 'USB ✓' : '没插 USB'} · ${platform}</span>
-      ${S.kb.platform === 'macos' ? '<button class="btn sm" id="kbWin">切换为 Windows 模式</button>' : ''}</div>
-    <p style="font:13px var(--ui);color:var(--ink-3);margin-top:10px">出厂的 KEY1（右 Win）和 KEY3（右 Alt）不用同步就能开麦。荧光 / 蓝色贴纸会写成 F13–F17，需要带 F13–F24 的新固件；旧固件会拒绝这份配置，键盘保持原样。</p>`);
+      ${S.kb.platform === 'macos' ? `<button class="btn sm" id="kbWin" ${busy ? 'disabled' : ''}>切换为 Windows 模式</button>` : ''}</div>
+    <p style="font:13px var(--ui);color:var(--ink-3);margin-top:10px">Windows 模式下，出厂语音键会发送系统组合键。八个 PAD 都可以选「开麦说话」交给 Studio。荧光和蓝色动作需要支持 F13–F24 的固件。</p>`);
   let sheet = '';
   if (PADS.sel >= 0 && cat) {
     sheet = cat.categories.map(([name, ids]) => `<div class="cat">${name}</div><div class="row">${ids.map(id =>
-      `<button class="sk ${cat.actions[id].kind === 'voice' ? 'voice' : cat.actions[id].kind === 'studio' ? 'studio' : ''} ${k && k.action === id ? 'on' : ''}" data-a="${id}">${cat.actions[id].label}</button>`).join('')}</div>`).join('');
+        `<button class="sk ${cat.actions[id].kind === 'voice' ? 'voice' : cat.actions[id].kind === 'studio' ? 'studio' : ''} ${k && k.action === id ? 'on' : ''}" data-a="${id}" ${busy ? 'disabled' : ''}>${cat.actions[id].label}</button>`).join('')}</div>`).join('');
     if (k && (k.action === 'hotkey' || k.action === 'text')) {
       sheet += `<div class="row" style="margin-top:10px"><input class="inp" id="paramBox" style="flex:1" placeholder="${k.action === 'hotkey' ? '例如 Ctrl+Shift+A' : '一键输入的文字（单行）'}" value="${esc(k.param || '')}"><button class="btn sm fill" id="paramOk">贴上</button></div>`;
     }
@@ -275,12 +310,13 @@ function renderPads() {
   fill('#padsR', `<div style="font:400 13px var(--display);letter-spacing:1px;color:var(--ink-3)">${PADS.sel >= 0 ? 'PAD ' + (PADS.sel + 1) : 'KNOB'}</div>
     <div style="font:26px/1.2 var(--hand)">${k ? esc(k.label) : '旋钮'}</div>
     <div class="sheet" style="overflow:auto;flex:1;min-height:0">${sheet}</div>
-    <div class="row" style="margin-top:14px"><span style="font:14px var(--hand);color:var(--ink-2);flex:1">${n ? `改了 ${n} 个 PAD，还没同步` : S.kb.read ? '跟键盘是同步的' : '还没读取键盘'}</span>
-      ${n ? '<button class="btn sm" id="padUndo">撤销草稿</button>' : ''}
-      <button class="stamp fill" id="padSync" ${n && S.kb.read && !S.kb.busy ? '' : 'disabled'}>SYNC</button></div>`);
+    ${PADS.error ? `<p role="alert" style="color:var(--rec)">${esc(PADS.error)}</p>` : ''}
+    <div class="row" style="margin-top:14px"><span style="font:14px var(--hand);color:var(--ink-2);flex:1">${busy ? '正在和键盘通信…' : n ? `改了 ${n} 个 PAD，还没同步` : S.kb.read ? '跟键盘是同步的' : '还没读取键盘'}</span>
+      ${n ? `<button class="btn sm" id="padUndo" ${busy ? 'disabled' : ''}>撤销草稿</button>` : ''}
+      <button class="stamp fill" id="padSync" ${n && S.kb.read && !busy ? '' : 'disabled'}>SYNC</button></div>`);
   $('#hwPads').onclick = e => { const c = e.target.closest('[data-k]'); if (c) { PADS.sel = +c.dataset.k; renderPads(); return; } if (e.target.closest('[data-knob]')) { PADS.sel = -1; renderPads(); } };
-  $('#kbRead').onclick = async () => { $('#kbRead').textContent = '读取中…'; const r = await attempt(() => api('kbRead'), '读到了，原配置已备份'); if (r) { S.kb = r; PADS.drafts = {}; } renderPads(); };
-  const win = $('#kbWin'); if (win) win.onclick = async () => { win.textContent = '写入中…'; const r = await attempt(() => api('kbWindows'), '已切到 Windows 模式，键盘回读一致'); if (r) S.kb = r; renderPads(); };
+  $('#kbRead').onclick = () => padJob('kbRead', '读到了，原配置已备份');
+  const win = $('#kbWin'); if (win) win.onclick = () => padJob('kbWindows', '已切到 Windows 模式，键盘回读一致');
   const pick = $('#padsR .sheet');
   pick.onclick = e => {
     const b = e.target.closest('[data-a]'); if (!b || PADS.sel < 0) return;
@@ -290,14 +326,11 @@ function renderPads() {
     else { PADS.drafts[PADS.sel] = {action: id, label: meta.label, kind: meta.kind, param: ''}; }
     renderPads();
   };
-  const ok = $('#paramOk'); if (ok) ok.onclick = () => { const d = PADS.drafts[PADS.sel]; if (d) { d.param = $('#paramBox').value.trim(); d.label = d.action === 'hotkey' ? d.param : '固定文字'; } renderPads(); };
+  const ok = $('#paramOk'); if (ok) { ok.disabled = busy; ok.onclick = () => { const d = PADS.drafts[PADS.sel]; if (d) { d.param = $('#paramBox').value.trim(); d.label = d.action === 'hotkey' ? d.param : '固定文字'; } renderPads(); }; }
   const undo = $('#padUndo'); if (undo) undo.onclick = () => { PADS.drafts = {}; renderPads(); };
-  $('#padSync').onclick = async () => {
+  $('#padSync').onclick = () => {
     const drafts = {}; for (const [i, d] of Object.entries(PADS.drafts)) drafts[i] = {action: d.action, param: d.param || ''};
-    $('#padSync').textContent = '…';
-    const r = await attempt(() => api('kbSync', drafts), '写好了，键盘回读一致');
-    if (r) { S.kb = r; PADS.drafts = {}; }
-    renderPads();
+    return padJob('kbSync', '写好了，键盘回读一致', drafts);
   };
 }
 

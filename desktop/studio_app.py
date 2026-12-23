@@ -265,6 +265,7 @@ class StudioApp:
     def run(self, cmds):
         for cmd in cmds:
             if cmd[0] == "start":
+                log.info("dictation start requested")
                 flow = {"bars": "bars", "edit": "edit"}.get(cmd[1], self.studio.cfg.get("default_flow") or "clean")
                 tag = flows.FLOWS.get(flow, {}).get("tag", "EDIT")
                 self.capsule.start(tag, self.hint())
@@ -280,6 +281,7 @@ class StudioApp:
             elif cmd[0] == "latched":
                 self.capsule.set_hint(self.hint())
             elif cmd[0] == "stop":
+                log.info("dictation stop requested")
                 self.studio.stop_session()
                 self.capsule.busy(self.capsule.tag, "识别中…")
                 self.set_tray("busy")
