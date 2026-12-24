@@ -1,0 +1,67 @@
+name: CI
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  firmware-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S host_test -B build-host -DCMAKE_BUILD_TYPE=Debug
+      - run: cmake --build build-host -j 4
+      - run: ctest --test-dir build-host --output-on-failure -j 4
+
+  firmware-build:
+    runs-on: ubuntu-latest
+    container: espressif/idf:v5.5.5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build (no flashing, no upload)
+        shell: bash
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          . "$IDF_PATH/export.sh"
+          idf.py build
+          idf.py size
+
+  desktop-logic:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install numpy==2.5.5 bleak==3.1.0 pypinyin==0.56.0
+      - run: >
+          python -m unittest test_segmenter test_marks test_machine test_padmap test_flows
+          test_history test_services test_studio_extra test_ble_link
+      - run: node --check ui/app.js && node --check ui/preview.js
+
+  desktop-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: desktop
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: desktop/requirements.txt
+      - run: pip install -r requirements.txt
+      # test_client needs the speech models and is run on the user's computer.
+      - run: >
+          python -m unittest test_windows test_segmenter test_marks test_machine test_padmap test_flows
+          test_history test_services test_studio_extra test_ble_link test_wireless test_integration
