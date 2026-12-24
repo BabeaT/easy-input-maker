@@ -1,6 +1,7 @@
 #include "speaker_assets/speaker_assets_flash_runner.h"
 
 #include <algorithm>
+#include <array>
 #include <limits>
 
 namespace easy_input::speaker_assets {
@@ -406,6 +407,9 @@ void SpeakerAssetsCooperativeStoreRunner::
   release_read_request_ = {};
   release_read_completion_ =
       SoundStoreResult::InvalidArgument;
+  cue_buffer_ = nullptr;
+  cue_capacity_ = 0U;
+  load_cues_completion_ = {};
   requested_permit_ = {};
   granted_permit_ = {};
   requested_priority_epoch_ = 0U;
@@ -429,6 +433,9 @@ bool SpeakerAssetsCooperativeStoreRunner::
     case ActiveJobKind::ReleaseRead:
       return handle.kind ==
              SpeakerAssetsInternalJobKind::ReleaseRead;
+    case ActiveJobKind::LoadCues:
+      return handle.kind ==
+             SpeakerAssetsInternalJobKind::LoadCues;
     case ActiveJobKind::None:
     case ActiveJobKind::ProtocolAction:
       return false;
@@ -645,9 +652,170 @@ SpeakerAssetsCooperativeStoreRunner::poll_release_read(
   return result;
 }
 
+SpeakerAssetsInternalJobStartResult
+SpeakerAssetsCooperativeStoreRunner::start_load_cues(
+    std::uint8_t* buffer,
+    std::size_t capacity,
+    SpeakerAssetsInternalJobHandle* handle) {
+  if (handle == nullptr || buffer == nullptr || capacity == 0U) {
+    return SpeakerAssetsInternalJobStartResult::InvalidArgument;
+  }
+  *handle = {};
+  {
+    ExchangeLock lock(synchronization_);
+    if (phase_ != Phase::Idle) {
+      return SpeakerAssetsInternalJobStartResult::Busy;
+    }
+    std::uint64_t job_id = 0U;
+    if (!next_job_id(&job_id)) {
+      return SpeakerAssetsInternalJobStartResult::InvalidArgument;
+    }
+    reset_exchange_locked();
+    active_job_kind_ = ActiveJobKind::LoadCues;
+    cue_buffer_ = buffer;
+    cue_capacity_ = capacity;
+    active_job_id_ = job_id;
+    phase_ = Phase::Accepted;
+    handle->job_id = job_id;
+    handle->kind = SpeakerAssetsInternalJobKind::LoadCues;
+  }
+  synchronization_.notify_worker();
+  return SpeakerAssetsInternalJobStartResult::Accepted;
+}
+
+SpeakerAssetsInternalJobPollResult
+SpeakerAssetsCooperativeStoreRunner::poll_load_cues(
+    const SpeakerAssetsInternalJobHandle& handle,
+    SoundCueLoadCompletion* completion) {
+  if (completion == nullptr || handle.job_id == 0U ||
+      handle.kind != SpeakerAssetsInternalJobKind::LoadCues) {
+    return SpeakerAssetsInternalJobPollResult::InvalidArgument;
+  }
+
+  bool notify_worker = false;
+  SpeakerAssetsInternalJobPollResult result =
+      SpeakerAssetsInternalJobPollResult::Pending;
+  {
+    ExchangeLock lock(synchronization_);
+    if (!internal_handle_matches_locked(
+            handle, ActiveJobKind::LoadCues)) {
+      result = SpeakerAssetsInternalJobPollResult::Mismatched;
+    } else if (phase_ == Phase::Completed) {
+      *completion = load_cues_completion_;
+      reset_exchange_locked();
+      result = SpeakerAssetsInternalJobPollResult::Completed;
+    } else {
+      static_cast<void>(
+          grant_requested_permit_locked(&notify_worker));
+    }
+  }
+  if (notify_worker) {
+    synchronization_.notify_worker();
+  }
+  return result;
+}
+
+std::uint32_t
+SpeakerAssetsCooperativeStoreRunner::committed_generation() const {
+  return committed_generation_.load(std::memory_order_acquire);
+}
+
+void SpeakerAssetsCooperativeStoreRunner::load_cues(
+    std::uint8_t* buffer,
+    std::size_t capacity,
+    SoundCueLoadCompletion* completion) {
+  struct Target {
+    SoundAssetTrigger trigger;
+    std::uint8_t index;
+  };
+  constexpr std::array<Target, kSoundCueCount> kTargets{{
+      {SoundAssetTrigger::Key, 1U},
+      {SoundAssetTrigger::Key, 2U},
+      {SoundAssetTrigger::Key, 3U},
+      {SoundAssetTrigger::Key, 4U},
+      {SoundAssetTrigger::Key, 5U},
+      {SoundAssetTrigger::Key, 6U},
+      {SoundAssetTrigger::Key, 7U},
+      {SoundAssetTrigger::Key, 8U},
+      {SoundAssetTrigger::EncoderLeft, 0U},
+      {SoundAssetTrigger::EncoderRight, 0U},
+      {SoundAssetTrigger::EncoderPress, 0U},
+  }};
+
+  *completion = {};
+  SoundReadLease lease{};
+  completion->result = store_.acquire_active_read(&lease);
+  if (completion->result != SoundStoreResult::Ok) {
+    return;
+  }
+
+  std::array<std::uint16_t, kSoundCueCount> resources{};
+  auto result = SoundStoreResult::Ok;
+  for (std::size_t cue = 0U;
+       cue < kTargets.size() && result == SoundStoreResult::Ok;
+       ++cue) {
+    SoundResolvedAsset asset{};
+    const auto resolved = resolve_sound_asset(
+        storage_,
+        lease,
+        kTargets[cue].trigger,
+        kTargets[cue].index,
+        &asset);
+    if (resolved == SoundAssetReadResult::NotMapped) {
+      continue;
+    }
+    if (resolved != SoundAssetReadResult::Ok) {
+      result = resolved == SoundAssetReadResult::IoError
+                   ? SoundStoreResult::IoError
+                   : SoundStoreResult::InvalidManifest;
+      break;
+    }
+    // Several inputs may share one resource; keep a single copy of it.
+    resources[cue] = asset.resource_index;
+    bool shared = false;
+    for (std::size_t previous = 0U; previous < cue; ++previous) {
+      if (completion->cues[previous].bytes != 0U &&
+          resources[previous] == asset.resource_index) {
+        completion->cues[cue] = completion->cues[previous];
+        shared = true;
+        break;
+      }
+    }
+    if (shared) {
+      continue;
+    }
+    if (asset.encoded_bytes > capacity - completion->used_bytes) {
+      result = SoundStoreResult::Incomplete;
+      break;
+    }
+    if (storage_.read(lease.bank,
+                      asset.encoded_bank_offset,
+                      buffer + completion->used_bytes,
+                      asset.encoded_bytes) !=
+        SoundStorageIoResult::Ok) {
+      result = SoundStoreResult::IoError;
+      break;
+    }
+    completion->cues[cue] = {
+        completion->used_bytes, asset.encoded_bytes};
+    completion->used_bytes += asset.encoded_bytes;
+  }
+
+  const auto released = store_.release_read(lease);
+  if (result == SoundStoreResult::Ok) {
+    result = released;
+  }
+  if (result != SoundStoreResult::Ok) {
+    *completion = {};
+  }
+  completion->result = result;
+}
+
 SpeakerAssetsFlashWorkerResult
 SpeakerAssetsCooperativeStoreRunner::worker_run_once() {
   SpeakerAssetsActionView action{};
+  std::uint8_t* cue_buffer = nullptr;
+  std::size_t cue_capacity = 0U;
   SoundReadLease release_request{};
   ActiveJobKind active_job_kind = ActiveJobKind::None;
   std::uint64_t job_id = 0U;
@@ -660,6 +828,8 @@ SpeakerAssetsCooperativeStoreRunner::worker_run_once() {
     active_job_kind = active_job_kind_;
     action = action_;
     release_request = release_read_request_;
+    cue_buffer = cue_buffer_;
+    cue_capacity = cue_capacity_;
     job_id = active_job_id_;
     worker_job_id_ = job_id;
     next_unit_sequence_ = 1U;
@@ -670,6 +840,7 @@ SpeakerAssetsCooperativeStoreRunner::worker_run_once() {
       prepare_boot_completion{};
   SoundStoreResult release_read_completion =
       SoundStoreResult::InvalidArgument;
+  SoundCueLoadCompletion load_cues_completion{};
   switch (active_job_kind) {
     case ActiveJobKind::ProtocolAction:
       if (!execute_speaker_assets_store_action(
@@ -678,6 +849,10 @@ SpeakerAssetsCooperativeStoreRunner::worker_run_once() {
         completion.token = action.token;
         completion.kind = action.kind;
         completion.result = SoundStoreResult::InvalidArgument;
+      }
+      if (action.kind == SpeakerAssetsActionKind::Commit &&
+          completion.result == SoundStoreResult::Ok) {
+        committed_generation_.fetch_add(1U, std::memory_order_release);
       }
       break;
     case ActiveJobKind::PrepareBootRead: {
@@ -710,6 +885,9 @@ SpeakerAssetsCooperativeStoreRunner::worker_run_once() {
       release_read_completion =
           store_.release_read(release_request);
       break;
+    case ActiveJobKind::LoadCues:
+      load_cues(cue_buffer, cue_capacity, &load_cues_completion);
+      break;
     case ActiveJobKind::None:
       break;
   }
@@ -730,6 +908,9 @@ SpeakerAssetsCooperativeStoreRunner::worker_run_once() {
         case ActiveJobKind::ReleaseRead:
           release_read_completion_ =
               release_read_completion;
+          break;
+        case ActiveJobKind::LoadCues:
+          load_cues_completion_ = load_cues_completion;
           break;
         case ActiveJobKind::None:
           break;

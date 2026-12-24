@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -125,6 +126,7 @@ enum class SpeakerAssetsFlashWorkerResult : std::uint8_t {
 enum class SpeakerAssetsInternalJobKind : std::uint8_t {
   PrepareBootRead,
   ReleaseRead,
+  LoadCues,
 };
 
 struct SpeakerAssetsInternalJobHandle {
@@ -158,6 +160,25 @@ struct SpeakerAssetsPrepareBootReadCompletion {
   bool prepared = false;
   SoundReadLease lease{};
   SoundResolvedAsset asset{};
+};
+
+// Key and encoder sounds, in the order KEY1-KEY8, encoder left, right, press.
+inline constexpr std::size_t kSoundCueCount = 11U;
+
+struct SoundCueSlice {
+  std::uint32_t offset = 0U;
+  // Zero means this input has no sound.
+  std::uint32_t bytes = 0U;
+};
+
+// Result of copying every mapped key sound into the caller's buffer. The job
+// releases its own read lease before it completes, so an update is never
+// blocked by sounds that are only being played from memory. The buffer is
+// borrowed from start_load_cues() until this completion was polled.
+struct SoundCueLoadCompletion {
+  SoundStoreResult result = SoundStoreResult::InvalidArgument;
+  std::uint32_t used_bytes = 0U;
+  std::array<SoundCueSlice, kSoundCueCount> cues{};
 };
 
 // Stackful cooperative Store runner.
@@ -220,6 +241,16 @@ class SpeakerAssetsCooperativeStoreRunner final
   SpeakerAssetsInternalJobPollResult poll_release_read(
       const SpeakerAssetsInternalJobHandle& handle,
       SoundStoreResult* completion);
+  SpeakerAssetsInternalJobStartResult start_load_cues(
+      std::uint8_t* buffer,
+      std::size_t capacity,
+      SpeakerAssetsInternalJobHandle* handle);
+  SpeakerAssetsInternalJobPollResult poll_load_cues(
+      const SpeakerAssetsInternalJobHandle& handle,
+      SoundCueLoadCompletion* completion);
+
+  // Changes after every durable COMMIT. Consumers compare snapshots only.
+  std::uint32_t committed_generation() const;
 
   // Dedicated Store owner entry. Once it claims an accepted job, it preserves
   // the existing synchronous Store transaction semantics while blocking
@@ -248,8 +279,12 @@ class SpeakerAssetsCooperativeStoreRunner final
     ProtocolAction,
     PrepareBootRead,
     ReleaseRead,
+    LoadCues,
   };
 
+  void load_cues(std::uint8_t* buffer,
+                 std::size_t capacity,
+                 SoundCueLoadCompletion* completion);
   bool worker_claim_permit(
       SoundStorageWorkKind kind,
       SoundBankId bank,
@@ -285,6 +320,9 @@ class SpeakerAssetsCooperativeStoreRunner final
   SoundReadLease release_read_request_{};
   SoundStoreResult release_read_completion_ =
       SoundStoreResult::InvalidArgument;
+  std::uint8_t* cue_buffer_ = nullptr;
+  std::size_t cue_capacity_ = 0U;
+  SoundCueLoadCompletion load_cues_completion_{};
   SpeakerAssetsFlashPermit requested_permit_{};
   SpeakerAssetsFlashPermit granted_permit_{};
   std::uint64_t requested_priority_epoch_ = 0U;
@@ -302,6 +340,7 @@ class SpeakerAssetsCooperativeStoreRunner final
   // Advances after every successfully completed bounded Flash/hash unit.
   // Consumers compare snapshots only; uint32 wrap remains a valid change.
   std::atomic<std::uint32_t> completed_unit_generation_{0U};
+  std::atomic<std::uint32_t> committed_generation_{0U};
 };
 
 }  // namespace easy_input::speaker_assets

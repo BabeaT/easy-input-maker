@@ -170,9 +170,39 @@ void wifi_release_waits_for_a_quiet_control_window() {
   assert(!ai_keyboard::wifi_release_ready_for_deep_sleep(30'000, false, false));
 }
 
+void idle_sleep_setting_is_normalized_and_can_be_disabled() {
+  using ai_keyboard::normalized_idle_sleep_minutes;
+  assert(normalized_idle_sleep_minutes(0) == 0U);
+  assert(normalized_idle_sleep_minutes(5) == 5U);
+  assert(normalized_idle_sleep_minutes(240) == 240U);
+  assert(normalized_idle_sleep_minutes(-1) == 30U);
+  assert(normalized_idle_sleep_minutes(4) == 30U);
+  assert(normalized_idle_sleep_minutes(241) == 30U);
+  assert(ai_keyboard::power_policy_for_idle_sleep(30).deep_sleep_after_ms ==
+         ai_keyboard::kDefaultPowerPolicy.deep_sleep_after_ms);
+
+  ai_keyboard::PowerPolicyInputs inputs;
+  inputs.wake_source_configured = true;
+  inputs.key_wake_verified = true;
+  inputs.now_ms = 5U * 60U * 1000U;
+  assert(ai_keyboard::evaluate_deep_sleep_policy(
+             inputs, ai_keyboard::power_policy_for_idle_sleep(5))
+             .deep_sleep_allowed);
+  assert(!ai_keyboard::evaluate_deep_sleep_policy(
+              inputs, ai_keyboard::power_policy_for_idle_sleep(15))
+              .deep_sleep_allowed);
+  inputs.now_ms = 4'000'000'000U;
+  const auto never = ai_keyboard::evaluate_deep_sleep_policy(
+      inputs, ai_keyboard::power_policy_for_idle_sleep(0));
+  assert(!never.deep_sleep_allowed);
+  assert(!never.wifi_release_required);
+  assert(std::string_view(never.deep_sleep_block) == "disabled");
+}
+
 }  // namespace
 
 int main() {
+  idle_sleep_setting_is_normalized_and_can_be_disabled();
   only_true_deep_sleep_has_a_time_threshold();
   physical_and_in_flight_work_block_the_commit();
   every_mutable_commit_blocker_is_fail_closed();

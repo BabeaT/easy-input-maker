@@ -6,6 +6,7 @@ $buildArgs = @(
     '--noconfirm', '--windowed', '--name', 'BabeaTStudio'
     '--icon', (Join-Path $PSScriptRoot 'ui/brand/studio.ico')
     '--add-data', ((Join-Path $PSScriptRoot 'ui') + ':ui')
+    '--add-data', ((Join-Path $PSScriptRoot '../features/speaker_assets/assets/waytoagi.eiad') + ':sounds')
     '--collect-all', 'sherpa_onnx'
     '--hidden-import', 'bleak.backends.winrt.client'
     '--hidden-import', 'bleak.backends.winrt.scanner'

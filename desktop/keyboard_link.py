@@ -8,6 +8,7 @@ import struct
 import time
 import uuid
 import hid
+import sound_kit
 from voice_core import PRESETS
 
 NATIVE = {"未绑定":"disabled","复制":"copy","粘贴":"paste","全选":"select_all","撤销":"undo"}
@@ -37,6 +38,23 @@ def read_battery(path):
         return battery(json.loads(read_response(dev,1,4,512)))
     finally:
         dev.close()
+
+
+def write_sounds(path,manifest,payload,progress,journal,cancelled):
+    """Replace the keyboard's own sounds. Returns the digest it now holds."""
+    dev = hid.device()
+    dev.open_path(path)
+    try:
+        return sound_kit.Transfer(dev,cancelled).write(manifest,payload,progress,journal)
+    finally:
+        dev.close()
+
+
+def studio_firmware(version):
+    """True if this firmware can change the sleep time and play key sounds.
+    Some status replies cut the version to 16 characters."""
+    found = re.match(r"(\d+)\.(\d+)\.(\d+)-idf-v2-st",str(version or ""))
+    return bool(found) and tuple(map(int,found.groups()))>=(0,4,54)
 
 
 def battery(status):
@@ -217,6 +235,8 @@ def patch_keys(original,edits):
             if not isinstance(scroll,dict):
                 raise ValueError("原配置的旋钮设置无法识别")
             scroll["mode"] = knob["mode"]
+    if "sleep" in edits:
+        doc["idle_sleep_minutes"] = edits.pop("sleep")
     for index,value in edits.items():
         if not 0<=index<8:
             raise ValueError("只允许修改八个实体主键")

@@ -10,6 +10,7 @@ const char* deep_sleep_block_reason(const PowerPolicyInputs& inputs,
                                     const PowerPolicyConfig& config) {
   if (!inputs.wake_source_configured) return "not_configured";
   if (!inputs.key_wake_verified) return "key_wake_unverified";
+  if (config.deep_sleep_after_ms == 0U) return "disabled";
   if (inactive_ms < config.deep_sleep_after_ms) return "user_active";
   if (inputs.external_power) return "external_power";
   if (inputs.usb_mounted) return "usb_hid";

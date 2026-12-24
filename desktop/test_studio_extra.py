@@ -1,15 +1,20 @@
 """Second-round behaviour of the Studio core: pause, knob, recovery, sources, AI fallbacks."""
+import base64
 import tempfile
 import threading
 import time
 import unittest
+import wave
 from pathlib import Path
+
+import numpy as np
 
 import test_services as base  # sets a private data folder first
 import apps
 import lights
 import padmap
 import services
+import sound_kit
 
 
 def wait(check, seconds=5):
@@ -323,6 +328,58 @@ class Extra(unittest.TestCase):
         self.deps.kb_sync = refuse
         with self.assertRaisesRegex(services.StudioError, "新固件"):
             s.keyboard_sync({"knob": {"action": "studio"}})
+
+    def test_sleep_time_needs_our_firmware(self):
+        s = self.ready()
+        s.closed.set()
+        self.deps.usb_keyboards = lambda: [{"path": b"usb"}]
+        s.kb["baseline"] = (b"{}", "windows", False)
+        for known, message in ((False, "新固件"), (None, "重新读取")):
+            s.kb["studio_fw"] = known
+            with self.assertRaisesRegex(services.StudioError, message):
+                s.keyboard_sync({"sleep": {"action": 60}})
+        s.kb["studio_fw"] = True
+        with self.assertRaises(services.StudioError):
+            s.keyboard_sync({"sleep": {"action": 7}})
+        seen = []
+        self.deps.kb_sync = lambda path, base_, edits: seen.append(edits) or b"{}"
+        self.deps.decode_keys = lambda data: []
+        s.keyboard_sync({"sleep": {"action": 0}})
+        self.assertEqual(seen, [{"sleep": 0}])
+
+    def test_sounds_are_kept_and_written_as_one_set(self):
+        s = self.ready()
+        s.closed.set()
+        self.deps.usb_keyboards = lambda: [{"path": b"usb"}]
+        pcm = base64.b64encode((np.sin(np.arange(4800) / 10) * 9000).astype("<i2").tobytes()).decode()
+        self.assertTrue(s.sound_put("key1", "鼓", pcm)["pending"])
+        s.sound_play("key1")
+        with wave.open(str(self.deps.played)) as heard:
+            self.assertEqual((heard.getframerate(), heard.getnframes()), (48000, 4800))
+        with self.assertRaises(services.StudioError):
+            s.sound_play("key2")
+        state = s.sound_write()
+        self.assertFalse(state["pending"])
+        self.assertIsNone(state["job"])
+        self.assertFalse(s.kb["busy"])
+        _, manifest, payload = self.deps.sounds
+        self.assertEqual((manifest, payload), sound_kit.bundle(s.kit.sounds()))
+        self.assertTrue(s.sound_boot("off")["pending"])
+
+    def test_failed_sound_write_unlocks_and_explains(self):
+        s = self.ready()
+        s.closed.set()
+        self.deps.usb_keyboards = lambda: [{"path": b"usb"}]
+        for error, message in ((OSError("x"), "通信断了"), (TimeoutError("x"), "没有回应")):
+            def fail(*args, error=error):
+                self.assertRaises(services.StudioError, s.set_meeting, True)
+                self.assertRaises(services.StudioError, s.sound_clear, "key1")
+                raise error
+            self.deps.kb_sounds = fail
+            with self.assertRaisesRegex(services.StudioError, message):
+                s.sound_write()
+            self.assertFalse(s.kb["busy"])
+            self.assertTrue(s.sound_state()["pending"])
 
 
 class AppRules(unittest.TestCase):

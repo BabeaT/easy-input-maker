@@ -82,6 +82,18 @@ class SpeakerAssetsSupervisor final {
       const speaker_assets::SoundReadLease& lease);
   speaker_assets::SoundBankStorage& playback_storage();
 
+  // Key sounds are copied once into external RAM after Boot has released the
+  // speaker, and again after every committed update. Playing one therefore
+  // needs no Flash access, no Store job and no read lease.
+  void enable_key_cues();
+  // Bytes stay valid while the speaker is busy: a reload starts only when
+  // poll() is told that resource steps are allowed, which excludes playback.
+  bool key_cue(std::size_t cue,
+               const std::uint8_t** encoded,
+               std::size_t* encoded_bytes) const;
+  ai_keyboard::OwnerServiceSchedule key_cue_work_schedule(
+      bool resource_steps_allowed) const;
+
  private:
   enum class BootReadState : std::uint8_t {
     Idle,
@@ -134,6 +146,8 @@ class SpeakerAssetsSupervisor final {
   void observe_usb_route();
   void import_one_mailbox_record();
   void advance_boot_read_job();
+  bool key_cue_reload_needed() const;
+  void advance_key_cue_job(bool resource_steps_allowed);
   void run_core_steps(std::uint32_t now_ms,
                       bool resource_steps_allowed);
   bool release_mailbox_lease(
@@ -164,6 +178,13 @@ class SpeakerAssetsSupervisor final {
   // the exact job and can deterministically start the Boot read.
   bool boot_start_pending_ = false;
   bool boot_release_requested_ = false;
+
+  speaker_assets::SpeakerAssetsInternalJobHandle cue_job_{};
+  speaker_assets::SoundCueLoadCompletion cues_{};
+  std::uint8_t* cue_buffer_ = nullptr;
+  std::uint32_t cue_commit_generation_ = 0U;
+  bool cues_enabled_ = false;
+  bool cues_loaded_ = false;
 
   UsbHidTransport* usb_ = nullptr;
   TaskHandle_t platform_task_ = nullptr;

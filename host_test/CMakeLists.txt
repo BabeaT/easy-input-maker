@@ -47,6 +47,7 @@ add_library(easy_input_keyboard_core
   ../components/keyboard/src/input_feedback.cpp
   ../components/keyboard/src/input_test.cpp
   ../components/keyboard/src/keyboard_snapshot_delivery.cpp
+  ../components/keyboard/src/key_cue.cpp
   ../components/keyboard/src/keymap.cpp
   ../components/keyboard/src/platform_selection.cpp
   ../components/keyboard/src/peripheral_power_lease.cpp
@@ -307,6 +308,7 @@ add_keyboard_host_test(platform_selection_tests)
 add_keyboard_host_test(peripheral_power_lease_tests)
 add_keyboard_host_test(power_cycle_tests)
 add_keyboard_host_test(power_policy_tests)
+add_keyboard_host_test(key_cue_tests)
 add_keyboard_host_test(speaker_audio_contract_tests)
 add_keyboard_host_test(speaker_probe_status_tests)
 add_keyboard_host_test(speaker_playback_tests)

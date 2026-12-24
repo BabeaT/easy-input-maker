@@ -10,8 +10,23 @@ enum class WifiPowerStage : std::uint8_t {
   Released,
 };
 
+// User setting `idle_sleep_minutes`. Zero keeps the keyboard awake until it is
+// switched off; anything outside the accepted range means "use the default".
+inline constexpr std::uint16_t kIdleSleepDefaultMinutes = 30;
+inline constexpr std::uint16_t kIdleSleepMinimumMinutes = 5;
+inline constexpr std::uint16_t kIdleSleepMaximumMinutes = 240;
+
+constexpr std::uint16_t normalized_idle_sleep_minutes(int minutes) {
+  return minutes == 0 || (minutes >= kIdleSleepMinimumMinutes &&
+                          minutes <= kIdleSleepMaximumMinutes)
+             ? static_cast<std::uint16_t>(minutes)
+             : kIdleSleepDefaultMinutes;
+}
+
 struct PowerPolicyConfig {
-  std::uint32_t deep_sleep_after_ms = 30 * 60 * 1000;
+  // Zero disables deep sleep.
+  std::uint32_t deep_sleep_after_ms =
+      std::uint32_t{kIdleSleepDefaultMinutes} * 60U * 1000U;
   std::uint32_t wifi_throttle_after_ms = 2 * 60 * 1000;
   // Matches the App's keyboard-microphone cold-start wait. Once whole-device
   // deep sleep is requested, keep the control socket reachable for this quiet
@@ -20,6 +35,13 @@ struct PowerPolicyConfig {
 };
 
 inline constexpr PowerPolicyConfig kDefaultPowerPolicy{};
+
+constexpr PowerPolicyConfig power_policy_for_idle_sleep(int minutes) {
+  PowerPolicyConfig config;
+  config.deep_sleep_after_ms =
+      std::uint32_t{normalized_idle_sleep_minutes(minutes)} * 60U * 1000U;
+  return config;
+}
 
 struct PowerPolicyInputs {
   std::uint32_t now_ms = 0;

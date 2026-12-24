@@ -102,6 +102,18 @@ class Integration(unittest.TestCase):
                         (b"".join(packets).replace(b"host_action",b"host_actioX",1),False)]:
             self.assertEqual(subprocess.run([str(probe)],input=wire).returncode==0,ok)
 
+    def test_sleep_time_changes_nothing_else(self):
+        before,_=board.configuration(self.data)
+        after,_=board.configuration(board.patch_keys(self.data,{"sleep":60}))
+        self.assertEqual(after.pop("idle_sleep_minutes"),60)
+        self.assertEqual(after,before)
+
+    def test_studio_firmware_is_recognised(self):
+        for version,ok in (("0.4.54-idf-v2-studio-v1",True),("0.4.54-idf-v2-st",True),("0.5.0-idf-v2-studio-v3",True),
+                           ("0.4.53-idf-v2-ble-store-v1",False),("0.4.60-idf-v2-ble-store-v2",False),
+                           ("0.4.53-idf-v2-studio-v0",False),(None,False)):
+            self.assertEqual(board.studio_firmware(version),ok,version)
+
     def test_ack(self):
         ack=struct.pack("<7BHHB",17,3,0,1,7,1,1,len(self.data),binascii.crc_hqx(self.data,65535),1)
         self.assertTrue(board.acknowledged(ack,self.data))

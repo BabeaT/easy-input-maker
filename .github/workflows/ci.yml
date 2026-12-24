@@ -42,9 +42,11 @@ jobs:
         with:
           python-version: "3.13"
       - run: pip install numpy==2.5.5 bleak==3.1.0 pypinyin==0.56.0
+      # The firmware's sound code as a program; test_sound_kit writes sounds to it.
+      - run: sh build-sound-probe.sh
       - run: >
           python -m unittest test_segmenter test_marks test_machine test_padmap test_flows
-          test_history test_services test_studio_extra test_ble_link
+          test_history test_services test_studio_extra test_ble_link test_sound_kit
       - run: node --check ui/app.js && node --check ui/preview.js
 
   desktop-windows:
@@ -62,7 +64,7 @@ jobs:
           cache: pip
           cache-dependency-path: desktop/requirements.txt
       - run: pip install -r requirements.txt
-      # Two tests compare the Python protocol code with the firmware's C++.
+      # Some tests run the Python protocol code against the firmware's C++.
       - shell: bash
         run: |
           mkdir -p .venv
@@ -70,11 +72,12 @@ jobs:
           g++ -std=c++17 -static -I../components/keyboard/include protocol_probe.cpp \
             ../components/keyboard/src/config_receiver.cpp ../components/keyboard/src/config_payload.cpp \
             ../components/keyboard/src/keymap.cpp -o .venv/protocol_probe.exe
+          sh build-sound-probe.sh -static
       # test_client needs the speech models and is run on the user's computer.
       - shell: bash
         run: >
           set -o pipefail; python -X faulthandler -m unittest -v test_windows test_segmenter test_marks test_machine
-          test_padmap test_flows test_history test_services test_studio_extra test_ble_link test_wireless
+          test_padmap test_flows test_history test_services test_studio_extra test_ble_link test_sound_kit test_wireless
           test_integration 2>&1 | tee "$RUNNER_TEMP/tests.txt"
       # Readable without signing in, unlike the log.
       - shell: bash

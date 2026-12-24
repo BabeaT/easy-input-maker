@@ -268,7 +268,35 @@ void rejects_invalid_payload_without_overwriting_current_config() {
   assert(state.last_applied_json() == valid_payload("F14", "F13", "F12"));
 }
 
+void idle_sleep_minutes_is_optional_and_tolerant() {
+  const auto with = [](const std::string& field) {
+    auto json = valid_payload("F14", "F13", "F12");
+    json.insert(json.find('{') + 1U, field);
+    return json;
+  };
+  ai_keyboard::ConfigState state;
+  assert(state.idle_sleep_minutes() == 30U);
+  assert(state.apply_json(with("\"idle_sleep_minutes\":5,")) ==
+         ConfigParseStatus::Ok);
+  assert(state.idle_sleep_minutes() == 5U);
+  assert(state.apply_json(with("\"idle_sleep_minutes\":0,")) ==
+         ConfigParseStatus::Ok);
+  assert(state.idle_sleep_minutes() == 0U);
+  // Changing the platform keeps the setting; a payload without it resets it.
+  state.set_target_platform(ai_keyboard::HostPlatform::Windows);
+  assert(state.idle_sleep_minutes() == 0U);
+  assert(state.apply_json(with("")) == ConfigParseStatus::Ok);
+  assert(state.idle_sleep_minutes() == 30U);
+  for (const char* bad : {"3", "241", "-5", "\"15\"", "true", "null",
+                          "7.5", "99999999999999999999"}) {
+    assert(state.apply_json(with(std::string("\"idle_sleep_minutes\":") +
+                                 bad + ",")) == ConfigParseStatus::Ok);
+    assert(state.idle_sleep_minutes() == 30U);
+  }
+}
+
 int main() {
+  idle_sleep_minutes_is_optional_and_tolerant();
   starts_with_default_keymap();
   applies_valid_payload();
   preserves_explicit_hold_mode();

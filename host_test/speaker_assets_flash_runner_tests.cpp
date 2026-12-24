@@ -264,6 +264,15 @@ class PumpSynchronization final
     poll_kind_ = PollKind::ReleaseRead;
   }
 
+  void bind_load_cues(
+      SpeakerAssetsCooperativeStoreRunner* runner,
+      const SpeakerAssetsInternalJobHandle& handle) {
+    runner_ = runner;
+    action_ = nullptr;
+    internal_handle_ = handle;
+    poll_kind_ = PollKind::LoadCues;
+  }
+
   void lock() override {
     mutex_.lock();
   }
@@ -308,6 +317,12 @@ class PumpSynchronization final
                SpeakerAssetsInternalJobPollResult::Pending);
         break;
       }
+      case PollKind::LoadCues: {
+        easy_input::speaker_assets::SoundCueLoadCompletion ignored{};
+        assert(runner_->poll_load_cues(internal_handle_, &ignored) ==
+               SpeakerAssetsInternalJobPollResult::Pending);
+        break;
+      }
       case PollKind::None:
         assert(false);
         break;
@@ -324,6 +339,7 @@ class PumpSynchronization final
     ProtocolAction,
     PrepareBootRead,
     ReleaseRead,
+    LoadCues,
   };
 
   std::mutex mutex_;
@@ -392,6 +408,42 @@ struct TestBundle {
   std::vector<std::uint8_t> payload;
   SoundBundlePlan plan{};
 };
+
+void seal_plan(TestBundle* target) {
+  auto& bundle = *target;
+  bundle.plan = {};
+  bundle.plan.manifest_bytes =
+      static_cast<std::uint32_t>(bundle.manifest.size());
+  bundle.plan.payload_bytes =
+      static_cast<std::uint32_t>(bundle.payload.size());
+  bundle.plan.manifest_crc32 = sound_crc32_iso_hdlc(
+      bundle.manifest.data(), bundle.manifest.size());
+  bundle.plan.manifest_sha256 =
+      sha256(bundle.manifest.data(), bundle.manifest.size());
+  for (std::size_t offset = 0U, block_index = 0U;
+       offset < bundle.payload.size();
+       offset += kSoundPayloadBlockSize, ++block_index) {
+    const auto amount = std::min<std::size_t>(
+        kSoundPayloadBlockSize, bundle.payload.size() - offset);
+    bundle.plan.payload_block_crc32[block_index] =
+        sound_crc32_iso_hdlc(
+            bundle.payload.data() + offset, amount);
+  }
+
+  SoundSha256 bundle_hash;
+  std::array<std::uint8_t, 4> length{};
+  assert(bundle_hash.update(
+      kBundleDomain.data(), kBundleDomain.size()));
+  write_le32(length.data(), bundle.plan.manifest_bytes);
+  assert(bundle_hash.update(length.data(), length.size()));
+  assert(bundle_hash.update(
+      bundle.manifest.data(), bundle.manifest.size()));
+  write_le32(length.data(), bundle.plan.payload_bytes);
+  assert(bundle_hash.update(length.data(), length.size()));
+  assert(bundle_hash.update(
+      bundle.payload.data(), bundle.payload.size()));
+  bundle.plan.bundle_sha256 = bundle_hash.finish();
+}
 
 TestBundle make_boot_bundle(
     bool map_boot,
@@ -468,37 +520,7 @@ TestBundle make_boot_bundle(
   manifest[81U] = map_boot ? 0U : 1U;
   write_le16(manifest + 82U, 0U);
 
-  bundle.plan.manifest_bytes =
-      static_cast<std::uint32_t>(bundle.manifest.size());
-  bundle.plan.payload_bytes =
-      static_cast<std::uint32_t>(bundle.payload.size());
-  bundle.plan.manifest_crc32 = sound_crc32_iso_hdlc(
-      bundle.manifest.data(), bundle.manifest.size());
-  bundle.plan.manifest_sha256 =
-      sha256(bundle.manifest.data(), bundle.manifest.size());
-  for (std::size_t offset = 0U, block_index = 0U;
-       offset < bundle.payload.size();
-       offset += kSoundPayloadBlockSize, ++block_index) {
-    const auto amount = std::min<std::size_t>(
-        kSoundPayloadBlockSize, bundle.payload.size() - offset);
-    bundle.plan.payload_block_crc32[block_index] =
-        sound_crc32_iso_hdlc(
-            bundle.payload.data() + offset, amount);
-  }
-
-  SoundSha256 bundle_hash;
-  std::array<std::uint8_t, 4> length{};
-  assert(bundle_hash.update(
-      kBundleDomain.data(), kBundleDomain.size()));
-  write_le32(length.data(), bundle.plan.manifest_bytes);
-  assert(bundle_hash.update(length.data(), length.size()));
-  assert(bundle_hash.update(
-      bundle.manifest.data(), bundle.manifest.size()));
-  write_le32(length.data(), bundle.plan.payload_bytes);
-  assert(bundle_hash.update(length.data(), length.size()));
-  assert(bundle_hash.update(
-      bundle.payload.data(), bundle.payload.size()));
-  bundle.plan.bundle_sha256 = bundle_hash.finish();
+  seal_plan(&bundle);
   return bundle;
 }
 
@@ -1426,9 +1448,101 @@ void failed_boot_resolution_releases_lease_on_worker() {
   }
 }
 
+void key_sounds_are_copied_once_without_pinning_a_bank() {
+  using easy_input::speaker_assets::SoundCueLoadCompletion;
+  RecordingStorage backend;
+  PumpSynchronization synchronization;
+  SpeakerAssetsCooperativeStoreRunner runner(backend, synchronization);
+  runner.publish_priority_allowed(true);
+  std::vector<std::uint8_t> buffer(4096U, 0xEEU);
+
+  const auto load = [&](std::size_t capacity) {
+    SpeakerAssetsInternalJobHandle handle{};
+    assert(runner.start_load_cues(buffer.data(), capacity, &handle) ==
+           SpeakerAssetsInternalJobStartResult::Accepted);
+    synchronization.bind_load_cues(&runner, handle);
+    SoundCueLoadCompletion completion{};
+    assert(runner.poll_load_cues(handle, &completion) ==
+           SpeakerAssetsInternalJobPollResult::Pending);
+    assert(runner.worker_run_once() ==
+           SpeakerAssetsFlashWorkerResult::Completed);
+    assert(runner.poll_load_cues(handle, &completion) ==
+           SpeakerAssetsInternalJobPollResult::Completed);
+    assert(!runner.job_active());
+    return completion;
+  };
+
+  assert(load(buffer.size()).result == SoundStoreResult::FactoryBlank);
+  assert(runner.committed_generation() == 0U);
+
+  // KEY1, encoder left and encoder press share one resource.
+  auto bundle = make_boot_bundle(false);
+  bundle.manifest.resize(bundle.manifest.size() + 8U, 0U);
+  write_le32(bundle.manifest.data() + 8U,
+             static_cast<std::uint32_t>(bundle.manifest.size()));
+  write_le16(bundle.manifest.data() + 18U, 3U);
+  bundle.manifest[84U] = 3U;
+  bundle.manifest[88U] = 5U;
+  seal_plan(&bundle);
+  install_bundle(&runner, &synchronization, &backend, bundle, 501U);
+  assert(runner.committed_generation() == 1U);
+
+  const auto loaded = load(buffer.size());
+  assert(loaded.result == SoundStoreResult::Ok);
+  assert(loaded.used_bytes == bundle.payload.size());
+  assert(std::equal(bundle.payload.begin(), bundle.payload.end(),
+                    buffer.begin()));
+  assert(buffer[bundle.payload.size()] == 0xEEU);
+  for (std::size_t cue = 0U; cue < loaded.cues.size(); ++cue) {
+    const bool mapped = cue == 0U || cue == 8U || cue == 10U;
+    assert(loaded.cues[cue].offset == 0U);
+    assert(loaded.cues[cue].bytes ==
+           (mapped ? bundle.payload.size() : 0U));
+  }
+
+  // Too small a buffer yields no sounds at all, and never a partial table.
+  const auto truncated = load(bundle.payload.size() - 1U);
+  assert(truncated.result == SoundStoreResult::Incomplete);
+  assert(truncated.used_bytes == 0U);
+  assert(truncated.cues[0U].bytes == 0U);
+
+  // The job kept no lease: both banks can be replaced one after the other,
+  // and a set with only a Boot sound clears the key sounds.
+  for (std::uint32_t round = 0U; round < 3U; ++round) {
+    auto next = make_boot_bundle(
+        true, static_cast<std::uint16_t>(2000U + round));
+    assert(load(buffer.size()).result == SoundStoreResult::Ok);
+    SoundReadLease lease{};
+    const auto prepared = round == 0U
+        ? SpeakerAssetsPrepareBootReadCompletion{}
+        : run_prepare_boot_read(&runner, &synchronization, &backend);
+    if (round != 0U) {
+      lease = prepared.lease;
+      next.plan.base_generation = lease.generation;
+      next.plan.base_bundle_sha256 = lease.bundle_sha256;
+      assert(run_release_read(&runner, &synchronization, lease) ==
+             SoundStoreResult::Ok);
+    } else {
+      next.plan.base_generation = 1U;
+      next.plan.base_bundle_sha256 = bundle.plan.bundle_sha256;
+    }
+    install_bundle(&runner, &synchronization, &backend, next,
+                   601U + round * 50U);
+    assert(runner.committed_generation() == 2U + round);
+    const auto cleared = load(buffer.size());
+    assert(cleared.result == SoundStoreResult::Ok);
+    assert(cleared.used_bytes == 0U);
+  }
+
+  SpeakerAssetsInternalJobHandle handle{};
+  assert(runner.start_load_cues(nullptr, 1U, &handle) ==
+         SpeakerAssetsInternalJobStartResult::InvalidArgument);
+}
+
 }  // namespace
 
 int main() {
+  key_sounds_are_copied_once_without_pinning_a_bank();
   decorator_prevalidates_full_ranges_and_splits_units();
   runner_bounds_every_io_and_cpu_checkpoint();
   stale_priority_epoch_never_reuses_a_grant();

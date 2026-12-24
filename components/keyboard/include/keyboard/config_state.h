@@ -28,6 +28,7 @@ class ConfigState {
   int audio_port() const;
   const std::string& speaker_sync_key() const;
   std::uint16_t speaker_sync_key_epoch() const;
+  std::uint16_t idle_sleep_minutes() const;
   void set_target_platform(HostPlatform platform);
   const std::string& last_applied_json() const;
 

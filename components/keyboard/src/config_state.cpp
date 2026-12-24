@@ -88,6 +88,10 @@ std::uint16_t ConfigState::speaker_sync_key_epoch() const {
   return current_.speaker_sync_key_epoch;
 }
 
+std::uint16_t ConfigState::idle_sleep_minutes() const {
+  return current_.idle_sleep_minutes;
+}
+
 const std::string& ConfigState::last_applied_json() const {
   return last_applied_json_;
 }

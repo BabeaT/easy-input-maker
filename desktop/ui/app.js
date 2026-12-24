@@ -298,7 +298,18 @@ function renderFlow() {
 }
 
 /* ---------- PADS ---------- */
-const PADS = {sel: 0, drafts: {}, pending: false, error: ''};
+const PADS = {sel: 0, drafts: {}, pending: false, error: '', view: 'keys'};
+const SLEEPS = [[5, '5 分钟'], [15, '15 分钟'], [30, '30 分钟'], [60, '1 小时'], [120, '2 小时'], [0, '不休眠']];
+
+function sleepHTML(busy) {
+  if (!S.kb.read) return '';
+  const cur = PADS.drafts.sleep ? PADS.drafts.sleep.action : S.kb.sleep;
+  const known = SLEEPS.some(([m]) => m === cur);
+  const note = !S.kb.studio_fw ? '要先烧录新固件才能改，现在固定 30 分钟' : cur === 0 ? '不插线时会一直耗电，记得自己关' : '不插线、没按键盘这么久就睡；醒来要 2–4 秒重连';
+  return `<div class="row" style="margin-top:10px;font:15px var(--hand)"><label for="sleepSel">多久没用就休眠</label>
+    <select class="inp" id="sleepSel" ${busy || !S.kb.studio_fw ? 'disabled' : ''}>${known ? '' : `<option selected>${cur} 分钟</option>`}${SLEEPS.map(([m, name]) => `<option value="${m}" ${m === cur ? 'selected' : ''}>${name}</option>`).join('')}</select>
+    <small style="font:12px var(--ui);color:var(--ink-3)">${note}</small></div>`;
+}
 
 async function padJob(method, message, ...args) {
   if (PADS.pending) return;
@@ -310,7 +321,7 @@ async function padJob(method, message, ...args) {
     if (method === 'kbSync') PADS.drafts = {};
     if (method === 'kbRead') {
       for (const [index, draft] of Object.entries(PADS.drafts)) {
-        if (index === 'knob') { if (S.kb.knob === draft.action) delete PADS.drafts.knob; continue; }
+        if (index === 'knob' || index === 'sleep') { if (S.kb[index] === draft.action) delete PADS.drafts[index]; continue; }
         const key = S.kb.keys[index];
         if (key && key.action === draft.action && key.param === draft.param) delete PADS.drafts[index];
       }
@@ -341,7 +352,21 @@ function renderPads() {
     <div class="row" style="margin-top:12px"><button class="btn sm fill" id="kbRead" ${busy ? 'disabled' : ''}>${S.kb.read ? '重新读取' : '读取键盘（USB）'}</button>
       <span style="font:14px var(--hand);color:${S.kb.platform === 'macos' ? 'var(--rec)' : 'var(--ink-2)'}">${S.kb.usb ? 'USB ✓' : '没插 USB'} · ${platform}</span>
       ${S.kb.platform === 'macos' ? `<button class="btn sm" id="kbWin" ${busy ? 'disabled' : ''}>切换为 Windows 模式</button>` : ''}</div>
+    ${sleepHTML(busy)}
     <p style="font:13px var(--ui);color:var(--ink-3);margin-top:10px">Windows 模式下，出厂语音键会发送系统组合键。八个 PAD 都可以选「开麦说话」交给 Studio。荧光和蓝色动作需要支持 F13–F24 的固件。</p>`);
+  const views = `<div class="row views" role="tablist"><button class="btn sm ${PADS.view === 'keys' ? 'on' : ''}" data-view="keys">动作</button><button class="btn sm ${PADS.view === 'sound' ? 'on' : ''}" data-view="sound">声音</button></div>`;
+  const wire = () => {
+    $('#hwPads').onclick = e => { const c = e.target.closest('[data-k]'), knob = e.target.closest('[data-knob]'); if (!c && !knob) return; PADS.sel = c ? +c.dataset.k : -1; renderPads(); };
+    $('#kbRead').onclick = () => padJob('kbRead', '读到了，原配置已备份');
+    const win = $('#kbWin'); if (win) win.onclick = () => padJob('kbWindows', '已切到 Windows 模式，键盘回读一致');
+    const sleep = $('#sleepSel'); if (sleep) sleep.onchange = () => {
+      const minutes = +sleep.value;
+      if (minutes === S.kb.sleep) delete PADS.drafts.sleep; else PADS.drafts.sleep = {action: minutes};
+      PADS.view = 'keys'; renderPads();
+    };
+    $$('#padsR [data-view]').forEach(b => b.onclick = () => { PADS.view = b.dataset.view; renderPads(); });
+  };
+  if (PADS.view === 'sound') { renderSounds(views, busy); wire(); return; }
   let sheet = '';
   if (PADS.sel >= 0 && cat) {
     sheet = cat.categories.map(([name, ids]) => `<div class="cat">${name}</div><div class="row">${ids.map(id =>
@@ -357,16 +382,14 @@ function renderPads() {
       + (S.kb.read ? cur === 'other' ? '<p class="empty">现在是你自己配的旋钮，选上面任意一个会替换它。</p>' : '' : '<p class="empty">先读取键盘，再选旋钮怎么用。</p>');
   }
   const n = Object.keys(PADS.drafts).length;
-  fill('#padsR', `<div style="font:400 13px var(--display);letter-spacing:1px;color:var(--ink-3)">${PADS.sel >= 0 ? 'PAD ' + (PADS.sel + 1) : 'KNOB'}</div>
+  fill('#padsR', `${views}<div style="font:400 13px var(--display);letter-spacing:1px;color:var(--ink-3)">${PADS.sel >= 0 ? 'PAD ' + (PADS.sel + 1) : 'KNOB'}</div>
     <div style="font:26px/1.2 var(--hand)">${k ? esc(k.label) : '旋钮'}</div>
     <div class="sheet" style="overflow:auto;flex:1;min-height:0">${sheet}</div>
     ${PADS.error ? `<p role="alert" style="color:var(--rec)">${esc(PADS.error)}</p>` : ''}
     <div class="row" style="margin-top:14px"><span style="font:14px var(--hand);color:var(--ink-2);flex:1">${busy ? '正在和键盘通信…' : n ? `改了 ${n} 处，还没同步` : S.kb.read ? '跟键盘是同步的' : '还没读取键盘'}</span>
       ${n ? `<button class="btn sm" id="padUndo" ${busy ? 'disabled' : ''}>撤销草稿</button>` : ''}
       <button class="stamp fill" id="padSync" ${n && S.kb.read && !busy ? '' : 'disabled'}>SYNC</button></div>`);
-  $('#hwPads').onclick = e => { const c = e.target.closest('[data-k]'); if (c) { PADS.sel = +c.dataset.k; renderPads(); return; } if (e.target.closest('[data-knob]')) { PADS.sel = -1; renderPads(); } };
-  $('#kbRead').onclick = () => padJob('kbRead', '读到了，原配置已备份');
-  const win = $('#kbWin'); if (win) win.onclick = () => padJob('kbWindows', '已切到 Windows 模式，键盘回读一致');
+  wire();
   const pick = $('#padsR .sheet');
   pick.onclick = e => {
     const kn = e.target.closest('[data-knobset]');
@@ -384,6 +407,159 @@ function renderPads() {
     const drafts = {}; for (const [i, d] of Object.entries(PADS.drafts)) drafts[i] = {action: d.action, param: d.param || ''};
     return padJob('kbSync', '写好了，键盘回读一致', drafts);
   };
+}
+
+/* ---------- PADS: the keyboard's own sounds ---------- */
+const SOUND_SLOTS = [['boot', '开机声', 8], ...[1, 2, 3, 4, 5, 6, 7, 8].map(n => ['key' + n, 'PAD ' + n, 2]), ['left', '旋钮左转', 2], ['right', '旋钮右转', 2], ['press', '旋钮按下', 2]];
+const SND = {state: null, cut: null, error: '', loading: false};
+const SND_RATE = 48000;
+
+async function soundJob(fn, message) {
+  SND.error = '';
+  try { SND.state = await fn(); if (message) toast(message); }
+  catch (e) { SND.error = e.message || String(e); toast(SND.error, true); const now = await attempt(() => api('sounds')); if (now) SND.state = now; }
+  if (current === 'pads') renderPads();
+}
+
+function renderSounds(views, busy) {
+  if (!SND.state) {
+    fill('#padsR', `${views}<p class="empty">${SND.error ? esc(SND.error) : '正在读取…'}</p>`);
+    if (!SND.loading && !SND.error) { SND.loading = true; api('sounds').then(s => { SND.state = s; }, e => { SND.error = e.message; }).finally(() => { SND.loading = false; if (current === 'pads') renderPads(); }); }
+    return;
+  }
+  if (SND.cut) return renderCut(views);
+  const st = SND.state, job = st.job, lock = busy || job ? 'disabled' : '';
+  const picked = PADS.sel >= 0 ? 'key' + (PADS.sel + 1) : '';
+  const rows = SOUND_SLOTS.map(([id, name, max]) => {
+    const s = st.slots[id], boot = id === 'boot';
+    const has = boot ? st.boot !== 'off' : !!s;
+    const what = boot && st.boot === 'factory' ? '出厂的声音' : boot && st.boot === 'off' ? '关掉了' : s ? `${esc(s.name)} · ${(s.ms / 1000).toFixed(2)} 秒` : '没有声音';
+    return `<div class="snd ${id === picked ? 'on' : ''}"><b>${name}</b><span class="nm ${has ? '' : 'none'}" title="${s ? esc(s.name) : ''}">${what}</span>
+      ${has ? `<button class="act" data-hear="${id}">试听</button>` : ''}<button class="act" data-pick="${id}" ${lock}>${s || boot ? '换' : '选声音'}</button>
+      ${boot && st.boot !== 'factory' ? `<button class="act dim" data-boot="factory" ${lock}>用出厂的</button>` : ''}${has ? `<button class="act dim" ${boot ? 'data-boot="off"' : `data-clear="${id}"`} ${lock}>${boot ? '关掉' : '去掉'}</button>` : ''}</div>`;
+  }).join('');
+  const old = st.keys && S.kb.read && S.kb.studio_fw === false;
+  fill('#padsR', `${views}<div style="font:26px/1.2 var(--hand)">键盘自己的声音</div>
+    <p style="font:13px/1.5 var(--ui);color:var(--ink-2);margin:4px 0 0">从键盘上的小喇叭放。每次写入会换掉键盘里的整套声音，包括用别的软件写进去的；键盘里原来的声音读不出来。开麦的键，声音会在麦克风打开时停下。</p>
+    <div class="sheet snds">${rows}</div>
+    ${old ? '<p style="font:13px var(--ui);color:var(--rec);margin:8px 0 0">键盘还是旧固件：开机声会响，按键和旋钮的声音要烧录新固件才会响。</p>' : ''}
+    ${st.problem || SND.error ? `<p role="alert" style="color:var(--rec);margin:8px 0 0">${esc(st.problem || SND.error)}</p>` : ''}
+    <div class="row" style="margin-top:12px"><span style="font:14px var(--hand);color:var(--ink-2);flex:1" id="sndNote">${job ? soundNote(job) : `用了 ${Math.ceil(st.used / 1024)} / ${st.max / 1024} KB · ${st.pending ? '还没写进键盘' : '和上次写进键盘的一样'}`}</span>
+      ${job ? '<button class="btn sm" id="sndStop">取消</button>' : `<button class="stamp fill" id="sndWrite" ${lock || st.problem || !S.kb.usb ? 'disabled' : ''}>${S.kb.usb ? '写进键盘' : '先插 USB'}</button>`}</div>
+    <input type="file" id="sndFile" accept=".mp3,.wav,.ogg,.flac,audio/*" hidden>`);
+  const box = $('#padsR .snds');
+  box.onclick = e => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.hear) attempt(() => api('soundPlay', b.dataset.hear));
+    else if (b.dataset.boot) soundJob(() => api('soundBoot', b.dataset.boot));
+    else if (b.dataset.clear) soundJob(() => api('soundClear', b.dataset.clear));
+    else if (b.dataset.pick) { const f = $('#sndFile'); f.value = ''; f.onchange = () => { if (f.files[0]) openCut(b.dataset.pick, f.files[0]); }; f.click(); }
+  };
+  const write = $('#sndWrite'); if (write) write.onclick = () => { SND.state.job = {done: 0, total: 1}; renderPads(); soundJob(() => api('soundWrite'), '写进键盘了，回读一致'); };
+  const stop = $('#sndStop'); if (stop) stop.onclick = () => { stop.disabled = true; attempt(() => api('soundCancel')); };
+}
+function soundNote(job) { return `正在写 ${Math.floor(100 * job.done / Math.max(1, job.total))}%，先别拔线；写的时候按键照常能用`; }
+
+async function openCut(slot, file) {
+  const [, name, max] = SOUND_SLOTS.find(s => s[0] === slot);
+  if (file.size > 60 * 1048576) return toast('文件太大了，选 60 MB 以内的', true);
+  toast('正在打开…');
+  try {
+    // Decoding in this context also resamples to 48 kHz.
+    const audio = await new OfflineAudioContext(1, 1, SND_RATE).decodeAudioData(await file.arrayBuffer());
+    const mono = new Float32Array(audio.length);
+    for (let c = 0; c < audio.numberOfChannels; c++) { const d = audio.getChannelData(c); for (let i = 0; i < d.length; i++) mono[i] += d[i] / audio.numberOfChannels; }
+    if (mono.length < SND_RATE / 100) throw new Error('short');
+    // Start at the first audible moment instead of the silence most files begin with.
+    let peak = 0; for (const v of mono) peak = Math.max(peak, Math.abs(v));
+    let from = peak ? mono.findIndex(v => Math.abs(v) > peak * .05) : 0;
+    from = Math.max(0, Math.min(from - SND_RATE * .005, mono.length - SND_RATE / 100)) | 0;
+    SND.cut = {slot, name, max, peak: peak || 1, file: file.name, mono, from, len: Math.min(max * SND_RATE, mono.length - from), gain: 100};
+    if (current === 'pads') renderPads();
+  } catch (e) { toast('这个文件打不开，换成 MP3 或 WAV 试试', true); }
+}
+
+function cutSamples() {
+  const c = SND.cut, part = c.mono.slice(c.from, c.from + c.len);
+  let peak = 0; for (const v of part) peak = Math.max(peak, Math.abs(v));
+  const gain = peak ? .89 / peak * c.gain / 100 : 0, fadeIn = Math.min(96, part.length >> 2), fadeOut = Math.min(480, part.length >> 2);
+  for (let i = 0; i < part.length; i++) part[i] *= gain * Math.min(1, i / fadeIn || 0, (part.length - 1 - i) / fadeOut);
+  return part;
+}
+
+let cutPlayer = null;
+function stopCut() { if (cutPlayer) { try { cutPlayer.stop(); } catch (e) { /* already over */ } cutPlayer = null; } }
+let cutCtx = null;
+function playCut() {
+  stopCut();
+  cutCtx = cutCtx || new AudioContext();
+  const part = cutSamples(), buf = cutCtx.createBuffer(1, part.length, SND_RATE);
+  buf.copyToChannel(part, 0);
+  cutPlayer = cutCtx.createBufferSource(); cutPlayer.buffer = buf; cutPlayer.connect(cutCtx.destination); cutPlayer.start();
+}
+
+function drawWave(canvas, from, len, mark) {
+  const c = SND.cut, w = canvas.width = canvas.clientWidth * devicePixelRatio, h = canvas.height = canvas.clientHeight * devicePixelRatio, g = canvas.getContext('2d');
+  const a = (mark.from - from) / len * w, b = (mark.from + mark.len - from) / len * w;
+  g.fillStyle = '#D8FF3E'; g.fillRect(a, 0, Math.max(2, b - a), h);
+  g.fillStyle = '#111';
+  for (let x = 0; x < w; x++) {
+    const s = Math.floor(from + x / w * len), e = Math.floor(from + (x + 1) / w * len), step = Math.max(1, (e - s) >> 6);
+    let top = 0; for (let i = Math.max(0, s); i <= e && i < c.mono.length; i += step) top = Math.max(top, Math.abs(c.mono[i]));
+    top *= .92 / c.peak; g.fillRect(x, h / 2 - top * h / 2, 1, Math.max(1, top * h));
+  }
+  if (len < c.mono.length || canvas.id === 'cutNear') { g.fillRect(a - 2, 0, 4, h); g.fillRect(b - 2, 0, 4, h); }
+}
+
+function renderCut(views) {
+  const c = SND.cut, total = c.mono.length, limit = c.max * SND_RATE, least = SND_RATE / 100;
+  fill('#padsR', `${views}<div style="font:26px/1.2 var(--hand)">${c.name}：剪一段</div>
+    <p style="font:13px/1.5 var(--ui);color:var(--ink-2);margin:4px 0 0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(c.file)} · 全长 ${(total / SND_RATE).toFixed(1)} 秒，最多用 ${c.max} 秒</p>
+    <div class="sheet"><small style="font:12px var(--ui);color:var(--ink-3)">整首：点一下跳到那里</small><canvas id="cutAll" style="width:100%;height:44px;display:block;cursor:pointer"></canvas>
+      <small style="font:12px var(--ui);color:var(--ink-3)">放大：拖两边改长短，拖中间挪位置</small><canvas id="cutNear" style="width:100%;height:120px;display:block;cursor:ew-resize;touch-action:none"></canvas>
+      <div class="row" style="margin-top:10px;font:14px var(--hand);align-items:center"><label>从 <input class="inp" type="number" id="cutFrom" min="0" step="0.01" style="width:84px"> 秒</label><label>长 <input class="inp" type="number" id="cutLen" min="0.01" max="${c.max}" step="0.01" style="width:76px"> 秒</label>
+        <label>音量 <input type="range" id="cutGain" min="10" max="100" value="${c.gain}" style="width:110px;vertical-align:middle"></label></div></div>
+    <div class="row" style="margin-top:14px"><button class="btn sm" id="cutPlay">试听这段</button><span style="flex:1"></span><button class="btn sm" id="cutNo">不要了</button><button class="stamp fill" id="cutOk">就用这段</button></div>`);
+  let view = null;
+  const near = () => { const len = Math.min(total, Math.max(c.len * 1.6, limit * .3)) | 0; return {len, from: Math.max(0, Math.min(total - len, c.from + c.len / 2 - len / 2)) | 0}; };
+  const paint = keep => {
+    c.len = Math.max(least, Math.min(limit, total, c.len)) | 0;
+    c.from = Math.max(0, Math.min(total - c.len, c.from)) | 0;
+    if (!keep) view = near();
+    drawWave($('#cutAll'), 0, total, c); drawWave($('#cutNear'), view.from, view.len, c);
+    if (document.activeElement !== $('#cutFrom')) $('#cutFrom').value = (c.from / SND_RATE).toFixed(2);
+    if (document.activeElement !== $('#cutLen')) $('#cutLen').value = (c.len / SND_RATE).toFixed(2);
+  };
+  $('#cutAll').onclick = e => { c.from = e.offsetX / e.target.clientWidth * total; paint(); };
+  const n = $('#cutNear');
+  n.onpointerdown = e => {
+    const at = x => view.from + x / n.clientWidth * view.len, edge = view.len / n.clientWidth * 10, p = at(e.offsetX), start = {from: c.from, len: c.len};
+    const mode = Math.abs(p - c.from) < edge ? 'left' : Math.abs(p - c.from - c.len) < edge ? 'right' : 'move';
+    n.setPointerCapture(e.pointerId);
+    n.onpointermove = m => {
+      const d = at(m.offsetX) - p, end = start.from + start.len;
+      if (mode === 'left') { c.from = Math.max(0, end - limit, Math.min(end - least, start.from + d)); c.len = end - c.from; }
+      else if (mode === 'right') c.len = Math.min(total - c.from, start.len + d);
+      else c.from = start.from + d;
+      paint(true);
+    };
+    n.onpointerup = n.onpointercancel = () => { n.onpointermove = n.onpointerup = n.onpointercancel = null; paint(); };
+  };
+  $('#cutFrom').onchange = e => { c.from = (+e.target.value || 0) * SND_RATE; e.target.blur(); paint(); };
+  $('#cutLen').onchange = e => { c.len = (+e.target.value || c.max) * SND_RATE; e.target.blur(); paint(); };
+  $('#cutGain').oninput = e => { c.gain = +e.target.value; };
+  $('#cutPlay').onclick = playCut;
+  $('#cutNo').onclick = () => { stopCut(); SND.cut = null; renderPads(); };
+  $('#cutOk').onclick = () => {
+    stopCut();
+    const part = cutSamples(), pcm = new Int16Array(part.length);
+    for (let i = 0; i < part.length; i++) pcm[i] = Math.round(part[i] * 32767);
+    const bytes = new Uint8Array(pcm.buffer); let text = '';
+    for (let i = 0; i < bytes.length; i += 32768) text += String.fromCharCode.apply(null, bytes.subarray(i, i + 32768));
+    $('#cutOk').disabled = true;
+    soundJob(async () => { const s = await api('soundPut', c.slot, c.file.replace(/\.[^.]+$/, ''), btoa(text)); SND.cut = null; return s; }, '存好了，记得写进键盘');
+  };
+  paint();
 }
 
 /* ---------- WORDS ---------- */
@@ -505,6 +681,8 @@ function onEvent(kind, json) {
   if (kind === 'history' || (kind === 'switch' && p.state === 'done') || (kind === 'session' && ['done', 'warn', 'cancelled', 'error'].includes(p.state))) { refreshToday(); if (current === 'tapes') TAPES.load(); }
   else if (kind === 'engine') { S.engine = p; renderTop(); if (current === 'today') renderToday(); }
   else if (kind === 'meeting') { S.meeting = p; renderTop(); if (current === 'live') renderLive(); if (p.error) toast(p.error, true); }
+  else if (kind === 'sound') { SND.state = p; if (current === 'pads' && !SND.cut) renderPads(); }
+  else if (kind === 'sound_progress') { if (SND.state) SND.state.job = p; const n = $('#sndNote'); if (n) n.textContent = soundNote(p); }
   else if (kind === 'meeting_level') { const l = $('#lv'); if (l) l.style.width = Math.round(Math.min(1, p.v * 1.6) * 100) + '%'; }
   else if (kind === 'keyboard') { S.kb = p; renderTop(); if (current === 'pads' || current === 'today') RENDER[current](); }
   else if (kind === 'settings') { S.settings = p; }

@@ -42,7 +42,7 @@ import voice_core as core  # noqa: E402
 from capsule import Capsule  # noqa: E402
 from machine import VOICE_ACTIONS, DictationMachine  # noqa: E402
 
-VERSION = "2.1.0"
+VERSION = "2.2.0"
 FREE_WEB_MS = 60_000  # the closed book gives its web engine memory back after this
 APP_KEY = "BabeaT-Studio-2"
 FONTS = HERE / "ui" / "fonts"
@@ -534,6 +534,21 @@ class StudioApp:
             return s.keyboard_sync(args[0])
         if method == "kbWindows":
             return s.keyboard_set_windows()
+        if method == "sounds":
+            return s.sound_state()
+        if method == "soundPut":
+            return s.sound_put(args[0], args[1], args[2])
+        if method == "soundClear":
+            return s.sound_clear(args[0])
+        if method == "soundBoot":
+            return s.sound_boot(args[0])
+        if method == "soundPlay":
+            s.sound_play(args[0])
+            return True
+        if method == "soundWrite":
+            return s.sound_write()
+        if method == "soundCancel":
+            return s.sound_cancel()
         if method == "openData":
             os.startfile(str(core.DATA))
             return True

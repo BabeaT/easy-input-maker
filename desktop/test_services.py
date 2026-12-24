@@ -11,6 +11,7 @@ os.environ["LOCALAPPDATA"] = _tmp.name  # keep settings away from the real profi
 import numpy as np  # noqa: E402
 
 import services  # noqa: E402
+import sound_kit  # noqa: E402
 
 CHUNK = np.full(1600, 0.1, dtype=np.float32)
 
@@ -40,6 +41,7 @@ class FakeDeps:
         self.lights, self.scrolled, self.replaced, self.wireless, self.docs = [], [], [], False, None
         self.capture_started = threading.Event()
         self.selection = "原来的句子"
+        self.studio_fw = True
 
     def recognizer(self, language="auto"):
         time.sleep(self.load_delay)
@@ -71,6 +73,15 @@ class FakeDeps:
     def blocked(self, target): return False
     def scroll(self, step, horizontal): self.scrolled.append(step)
     def decode_knob(self, data): return "scroll"
+    def decode_sleep(self, data): return 30
+    def kb_studio_firmware(self, path): return self.studio_fw
+    def play(self, path): self.played = path
+    def stop_play(self): pass
+
+    def kb_sounds(self, path, manifest, payload, progress, journal, cancelled):
+        self.sounds = (path, manifest, payload)
+        progress(len(manifest) + len(payload), len(manifest) + len(payload))
+        return sound_kit.bundle_digest(manifest, payload)
     def reveal(self, path): self.revealed = path
     def documents(self): return self.docs
 

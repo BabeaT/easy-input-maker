@@ -877,6 +877,14 @@ ConfigParseResult parse_config_payload(const std::string& json_storage) {
     result.config.ptt_mode = *ptt_mode;
   }
 
+  // Optional. A missing or unusable value keeps the default instead of
+  // rejecting a payload written by an App that does not know this field.
+  const auto idle_sleep = field_value(json, "idle_sleep_minutes");
+  if (idle_sleep.has_value() && trim(*idle_sleep).size() <= 4U) {
+    result.config.idle_sleep_minutes = normalized_idle_sleep_minutes(
+        int_value(*idle_sleep).value_or(kIdleSleepDefaultMinutes));
+  }
+
   const auto profiles = field_value(json, "profiles");
   if (!profiles.has_value()) {
     result.status = ConfigParseStatus::MissingProfile;

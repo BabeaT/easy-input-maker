@@ -811,6 +811,99 @@ void SpeakerAssetsSupervisor::advance_boot_read_job() {
   }
 }
 
+void SpeakerAssetsSupervisor::enable_key_cues() {
+  cues_enabled_ = initialized_ && storage_.is_open();
+}
+
+bool SpeakerAssetsSupervisor::key_cue(
+    std::size_t cue,
+    const std::uint8_t** encoded,
+    std::size_t* encoded_bytes) const {
+  if (encoded == nullptr || encoded_bytes == nullptr ||
+      cue_buffer_ == nullptr || cue >= cues_.cues.size() ||
+      cues_.cues[cue].bytes == 0U) {
+    return false;
+  }
+  *encoded = cue_buffer_ + cues_.cues[cue].offset;
+  *encoded_bytes = cues_.cues[cue].bytes;
+  return true;
+}
+
+bool SpeakerAssetsSupervisor::key_cue_reload_needed() const {
+  return cues_enabled_ && cue_job_.job_id == 0U &&
+         (!cues_loaded_ ||
+          cue_commit_generation_ != store_runner_.committed_generation());
+}
+
+ai_keyboard::OwnerServiceSchedule
+SpeakerAssetsSupervisor::key_cue_work_schedule(
+    bool resource_steps_allowed) const {
+  ai_keyboard::OwnerServiceSchedule schedule{};
+  const bool needed = key_cue_reload_needed();
+  schedule.outstanding = needed || cue_job_.job_id != 0U;
+  // A running copy is driven by Store worker notifications, like Boot reads.
+  schedule.runnable_now =
+      needed && resource_steps_allowed && boot_idle() &&
+      !core_.action_pending() && !store_runner_.job_active();
+  return schedule;
+}
+
+void SpeakerAssetsSupervisor::advance_key_cue_job(
+    bool resource_steps_allowed) {
+  if (cue_job_.job_id != 0U) {
+    speaker_assets::SoundCueLoadCompletion completion{};
+    const auto result = store_runner_.poll_load_cues(cue_job_, &completion);
+    if (result ==
+        speaker_assets::SpeakerAssetsInternalJobPollResult::Pending) {
+      return;
+    }
+    cue_job_ = {};
+    cues_loaded_ = true;
+    if (result ==
+            speaker_assets::SpeakerAssetsInternalJobPollResult::Completed &&
+        completion.result == speaker_assets::SoundStoreResult::Ok) {
+      cues_ = completion;
+    } else if (completion.result !=
+               speaker_assets::SoundStoreResult::FactoryBlank) {
+      ESP_LOGW(kTag,
+               "key sounds unavailable poll=%u store=%u",
+               static_cast<unsigned>(result),
+               static_cast<unsigned>(completion.result));
+    }
+    if (cues_.used_bytes == 0U) {
+      heap_caps_free(cue_buffer_);
+      cue_buffer_ = nullptr;
+    }
+    ESP_LOGI(kTag,
+             "key sounds ready bytes=%lu",
+             static_cast<unsigned long>(cues_.used_bytes));
+    return;
+  }
+
+  if (!key_cue_reload_needed() || !resource_steps_allowed || !boot_idle() ||
+      core_.action_pending() || store_runner_.job_active()) {
+    return;
+  }
+  // Nothing may play from the buffer while it is being replaced.
+  cues_ = {};
+  cue_commit_generation_ = store_runner_.committed_generation();
+  if (cue_buffer_ == nullptr) {
+    cue_buffer_ = static_cast<std::uint8_t*>(heap_caps_malloc(
+        speaker_assets::kSoundPayloadMaxSize,
+        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  }
+  if (cue_buffer_ == nullptr ||
+      store_runner_.start_load_cues(
+          cue_buffer_, speaker_assets::kSoundPayloadMaxSize, &cue_job_) !=
+          speaker_assets::SpeakerAssetsInternalJobStartResult::Accepted) {
+    // Key sounds are optional. Keep the keyboard running without them and try
+    // again only after the next committed sound update.
+    cue_job_ = {};
+    cues_loaded_ = true;
+    ESP_LOGW(kTag, "key sounds disabled: buffer or Store job unavailable");
+  }
+}
+
 bool SpeakerAssetsSupervisor::release_mailbox_lease(
     const speaker_assets::SpeakerAssetsLogicalRequestLease& lease) {
   if (!lease_valid(lease)) {
@@ -1072,6 +1165,7 @@ void SpeakerAssetsSupervisor::poll(
     // no longer occur.
     advance_boot_read_job();
   }
+  advance_key_cue_job(resource_steps_allowed);
   offer_usb_reply();
   if (wifi_started_.load(std::memory_order_acquire)) {
     offer_wifi_reply();

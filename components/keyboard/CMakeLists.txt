@@ -25,6 +25,7 @@ idf_component_register(
     "src/input_feedback.cpp"
     "src/input_test.cpp"
     "src/keyboard_snapshot_delivery.cpp"
+    "src/key_cue.cpp"
     "src/keymap.cpp"
     "src/platform_selection.cpp"
     "src/peripheral_power_lease.cpp"

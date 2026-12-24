@@ -34,7 +34,7 @@ The dependency inventory must be updated whenever a component, version, copied s
 
 ## Project assets
 
-The checked-in `waytoagi.eiad` factory prompt and the independent EIAD/Ogg diagnostic fixtures are project-owned audio assets. They are distributed under the root PolyForm Noncommercial license with the required WaytoAGI, CY-CHENYUE and 深圳物启万相人工智能有限公司 notices. Their source fingerprints, conversion metadata and encoded fingerprints are recorded in the corresponding `assets/README.md` files.
+The checked-in `waytoagi.eiad` factory prompt (also shipped with the Windows client so that it can be written back to a keyboard) and the independent EIAD/Ogg diagnostic fixtures are project-owned audio assets. They are distributed under the root PolyForm Noncommercial license with the required WaytoAGI, CY-CHENYUE and 深圳物启万相人工智能有限公司 notices. Their source fingerprints, conversion metadata and encoded fingerprints are recorded in the corresponding `assets/README.md` files.
 
 Xiph libopus and libopusenc were used only to produce the fixed diagnostic Ogg file; they are not vendored or linked into the default firmware. The optional ESP-IDF Ogg/Opus diagnostic uses the separately licensed Espressif audio codec component listed above.
 

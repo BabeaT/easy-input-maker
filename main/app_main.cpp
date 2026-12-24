@@ -49,6 +49,7 @@
 #include "platform/speaker_output.h"
 #endif
 #if defined(EASY_INPUT_SPEAKER_ASSETS_PRODUCT)
+#include "keyboard/key_cue.h"
 #include "keyboard/speaker_service_startup.h"
 #include "platform/speaker_assets_supervisor.h"
 #include "speaker_assets/factory_boot_sound.h"
@@ -73,15 +74,14 @@ constexpr const char* kFirmwareVersion =
     "0.4.40-idf-v2-spk-boot-probe";
 #elif defined(EASY_INPUT_SPEAKER_ASSETS_PRODUCT)
 constexpr const char* kFirmwareVersion =
-    "0.4.53-idf-v2-ble-store-v1";
+    "0.4.54-idf-v2-studio-v1";
 #else
 constexpr const char* kFirmwareVersion = "0.4.40-idf-v2-audio-pool";
 #endif
 constexpr std::uint32_t kUsbDisconnectConfirmMs = 25;
 // 电池供电且满足全部安全门槛时,超长空闲进入 deep sleep(微安级待机);
 // 任意主键/旋钮按压经 KEY_WAKE 唤醒,代价是唤醒后需重启+蓝牙重连(~2-4s)。
-constexpr std::uint32_t kDeepSleepAfterMs =
-    ai_keyboard::kDefaultPowerPolicy.deep_sleep_after_ms;
+// 空闲时长来自用户配置 idle_sleep_minutes,默认 30 分钟,0 为不休眠。
 constexpr std::uint32_t kAwakePowerSampleIntervalMs = 300000;
 constexpr std::uint32_t kAwakeHeartbeatLogIntervalMs = 600000;
 constexpr std::uint32_t kEncoderConfigModeHoldMs = 3000;
@@ -192,6 +192,7 @@ struct AppContext {
       ai_keyboard::SpeakerWifiAdmissionState::NotAttempted;
   std::uint32_t speaker_local_retry_after_ms = 0U;
   std::uint32_t speaker_wifi_retry_after_ms = 0U;
+  ai_keyboard::KeyCueCoordinator key_cues;
 #endif
 #if defined(EASY_INPUT_SPEAKER_DIAGNOSTIC) || \
     defined(EASY_INPUT_SPEAKER_ASSETS_PRODUCT)
@@ -207,7 +208,7 @@ struct AppContext {
   std::uint32_t last_heartbeat_log_ms = 0;
   // Only debounced physical HMI events may advance this clock. Management,
   // transport, LED and audio work can wake the owner task but cannot defer the
-  // 30-minute whole-device Deep Sleep deadline.
+  // user-configured whole-device Deep Sleep deadline.
   std::uint32_t last_user_activity_ms = 0;
   bool last_usb_mounted = false;
   bool last_ble_connected = false;
@@ -777,10 +778,15 @@ ai_keyboard::BoardDiagnosticsSnapshot board_diagnostics(const AppContext* app,
   };
 }
 
+ai_keyboard::PowerPolicyConfig power_policy_config(const AppContext* app) {
+  return ai_keyboard::power_policy_for_idle_sleep(
+      app->config_state.idle_sleep_minutes());
+}
+
 ai_keyboard::PowerDiagnosticsSnapshot power_diagnostics(AppContext* app,
                                                          std::uint32_t now_ms) {
   const auto decision = ai_keyboard::evaluate_deep_sleep_policy(
-      power_policy_inputs(app, now_ms));
+      power_policy_inputs(app, now_ms), power_policy_config(app));
   return {
       "awake",
       now_ms - app->last_user_activity_ms,
@@ -1799,7 +1805,9 @@ ai_keyboard::PowerPolicyInputs power_policy_inputs(AppContext* app,
 #if defined(EASY_INPUT_SPEAKER_ASSETS_PRODUCT)
   inputs.speaker_playback_active =
       inputs.speaker_playback_active ||
-      app->speaker_assets.transfer_active();
+      app->speaker_assets.transfer_active() ||
+      (app->speaker_startup_phase == SpeakerStartupPhase::Ready &&
+       !app->speaker.shutdown_complete());
 #endif
 #endif
   inputs.wifi_active = app->audio.wifi_active_or_streaming();
@@ -1808,12 +1816,13 @@ ai_keyboard::PowerPolicyInputs power_policy_inputs(AppContext* app,
   return inputs;
 }
 
-// Whole-device sleep admission is based on 30 minutes without confirmed user
-// input. A BLE connection is teardown-able and therefore not a permanent
+// Whole-device sleep admission is based on the configured idle time without
+// confirmed user input. A BLE connection is teardown-able and therefore not a permanent
 // blocker; only concrete in-flight management/HID work blocks the commit.
 bool deep_sleep_allowed(AppContext* app, std::uint32_t now_ms, const char** reason) {
   const auto decision =
-      ai_keyboard::evaluate_deep_sleep_policy(power_policy_inputs(app, now_ms));
+      ai_keyboard::evaluate_deep_sleep_policy(power_policy_inputs(app, now_ms),
+                                              power_policy_config(app));
   if (reason != nullptr) {
     *reason = decision.deep_sleep_block;
   }
@@ -1836,7 +1845,8 @@ bool begin_audio_deep_sleep_terminal(AppContext* app) {
 
 void maybe_enter_deep_sleep(AppContext* app, std::uint32_t now_ms) {
   const auto decision =
-      ai_keyboard::evaluate_deep_sleep_policy(power_policy_inputs(app, now_ms));
+      ai_keyboard::evaluate_deep_sleep_policy(power_policy_inputs(app, now_ms),
+                                              power_policy_config(app));
   if (decision.wifi_release_required) {
     app->audio.request_wifi_release_for_deep_sleep();
     return;
@@ -1844,7 +1854,10 @@ void maybe_enter_deep_sleep(AppContext* app, std::uint32_t now_ms) {
   if (!decision.deep_sleep_allowed) {
     // 深睡门槛已到但出现 USB、配置窗口或输入等新阻塞条件时,
     // 取消此前可能已经发出的释放请求并恢复控制通道。
-    if (now_ms - app->last_user_activity_ms >= kDeepSleepAfterMs) {
+    const auto deep_sleep_after_ms =
+        power_policy_config(app).deep_sleep_after_ms;
+    if (deep_sleep_after_ms != 0U &&
+        now_ms - app->last_user_activity_ms >= deep_sleep_after_ms) {
       app->audio.cancel_wifi_release_for_device_activity();
     }
     return;
@@ -1911,7 +1924,7 @@ void maybe_enter_deep_sleep(AppContext* app, std::uint32_t now_ms) {
     // only after the audio admission gate is closed. Also honor GPIO/encoder
     // edges latched by an ISR after this main-loop iteration polled input.
     const auto final_decision = ai_keyboard::evaluate_deep_sleep_policy(
-        power_policy_inputs(app, millis()));
+        power_policy_inputs(app, millis()), power_policy_config(app));
     if (!final_decision.deep_sleep_allowed || app->inputs.activity_pending()) {
       ESP_LOGI(kTag,
                "deep sleep cancelled during final gate reason=%s input_pending=%u",
@@ -1936,7 +1949,7 @@ void maybe_enter_deep_sleep(AppContext* app, std::uint32_t now_ms) {
     // blocker once more immediately before command pins are destructively
     // detached and the rail is driven low.
     const auto commit_decision = ai_keyboard::evaluate_deep_sleep_policy(
-        power_policy_inputs(app, millis()));
+        power_policy_inputs(app, millis()), power_policy_config(app));
     if (!commit_decision.deep_sleep_allowed ||
         app->inputs.activity_pending()) {
       ESP_LOGI(kTag,
@@ -2478,10 +2491,73 @@ void sync_audio_power_hold(AppContext* app) {
 
 #if defined(EASY_INPUT_SPEAKER_DIAGNOSTIC) || \
     defined(EASY_INPUT_SPEAKER_ASSETS_PRODUCT)
+#if defined(EASY_INPUT_SPEAKER_ASSETS_PRODUCT)
+ai_keyboard::KeyCueOutput key_cue_output(const AppContext* app) {
+  return {
+      app->speaker_startup_phase == SpeakerStartupPhase::Ready &&
+          app->speaker_assets.ready() && !app->audio.streaming() &&
+          !app->audio_io_arbiter.microphone_requested(),
+      app->speaker.busy(),
+      app->speaker.ready(),
+      app->speaker.shutdown_complete(),
+  };
+}
+
+// Key sounds use the same worker, I2S, power handshake and microphone
+// arbitration as the Boot sound, and only after Boot has released them. The
+// shared GPIO8 rail is never switched here.
+void service_key_cues(AppContext* app) {
+  if (app->speaker_startup_phase != SpeakerStartupPhase::Ready) {
+    return;
+  }
+  app->speaker_assets.enable_key_cues();
+  const auto now_ms = millis();
+  // Opening the output and starting the sound may share one owner pass.
+  for (int pass = 0; pass < 2; ++pass) {
+    switch (app->key_cues.next(key_cue_output(app), now_ms)) {
+      case ai_keyboard::KeyCueStep::None:
+        return;
+      case ai_keyboard::KeyCueStep::StopCurrent:
+        static_cast<void>(app->speaker.poll(false));
+        return;
+      case ai_keyboard::KeyCueStep::CloseOutput:
+        static_cast<void>(app->speaker.request_shutdown());
+        return;
+      case ai_keyboard::KeyCueStep::OpenOutput:
+        if (app->speaker.begin(app->platform_task,
+                               &app->audio_io_arbiter) != ESP_OK) {
+          app->key_cues.consume(now_ms);
+          ESP_LOGW(kTag, "key sound skipped: speaker unavailable");
+          return;
+        }
+        break;
+      case ai_keyboard::KeyCueStep::Play: {
+        const std::uint8_t* encoded = nullptr;
+        std::size_t encoded_bytes = 0U;
+        const bool available = app->speaker_assets.key_cue(
+            app->key_cues.pending(), &encoded, &encoded_bytes);
+        app->key_cues.consume(now_ms);
+        if (available &&
+            !app->speaker.request_embedded_asset(encoded, encoded_bytes)) {
+          ESP_LOGW(kTag, "key sound request rejected");
+        }
+        return;
+      }
+    }
+  }
+}
+#endif
+
 void service_speaker(AppContext* app) {
-  const bool cold_boot_audio_allowed =
+  bool cold_boot_audio_allowed =
       app->cold_boot_feedback.awaiting_audio_outcome() ||
       app->cold_boot_feedback.started_generation() != 0U;
+#if defined(EASY_INPUT_SPEAKER_ASSETS_PRODUCT)
+  // Once Boot has finished, only key sounds can own the speaker.
+  cold_boot_audio_allowed =
+      cold_boot_audio_allowed ||
+      app->speaker_startup_phase == SpeakerStartupPhase::Ready;
+#endif
   const bool playback_allowed =
       !app->audio.streaming() &&
       !app->audio_io_arbiter.microphone_requested() &&
@@ -2743,6 +2819,10 @@ void service_speaker(AppContext* app) {
   }
 #endif
 
+#if defined(EASY_INPUT_SPEAKER_ASSETS_PRODUCT)
+  service_key_cues(app);
+#endif
+
 #if defined(EASY_INPUT_SPEAKER_DIAGNOSTIC)
   if (app->speaker_probe_pending && !playback_allowed) {
     app->speaker_probe_pending = false;
@@ -2870,6 +2950,25 @@ void flush_input_led_feedback(AppContext* app) {
   app->leds.show_input_event(input, phase, queued_ms);
 }
 
+void request_key_cue(AppContext* app,
+                     ai_keyboard::InputId input,
+                     bool encoder_turn,
+                     std::uint32_t now_ms) {
+#if defined(EASY_INPUT_SPEAKER_ASSETS_PRODUCT)
+  const auto cue = ai_keyboard::key_cue_for_input(input);
+  const std::uint8_t* encoded = nullptr;
+  std::size_t encoded_bytes = 0U;
+  if (app->speaker_assets.key_cue(cue, &encoded, &encoded_bytes)) {
+    app->key_cues.request(cue, encoder_turn, now_ms);
+  }
+#else
+  static_cast<void>(app);
+  static_cast<void>(input);
+  static_cast<void>(encoder_turn);
+  static_cast<void>(now_ms);
+#endif
+}
+
 bool handle_input_event(const easy_input::InputEvent& event, void* context) {
   auto* app = static_cast<AppContext*>(context);
   if (app == nullptr) {
@@ -2926,12 +3025,17 @@ bool handle_input_event(const easy_input::InputEvent& event, void* context) {
       ESP_LOGI(kTag, "%s consumed while awaiting platform selection", name);
       return true;
     }
-    return dispatch_encoder_rotation(app, event);
+    const bool accepted = dispatch_encoder_rotation(app, event);
+    if (accepted) {
+      request_key_cue(app, event.input, true, now);
+    }
+    return accepted;
   }
 
   if (event.input == ai_keyboard::InputId::EncoderPress) {
     if (event.phase == ai_keyboard::InputPhase::Pressed) {
       app->encoder_press_gesture.press(event.timestamp_ms);
+      request_key_cue(app, event.input, false, now);
       return true;
     }
 
@@ -2967,6 +3071,9 @@ bool handle_input_event(const easy_input::InputEvent& event, void* context) {
       ai_keyboard::is_voice_trigger(action)) {
     // After the key report, so buffering can never delay the key itself.
     app->usb.arm_wireless_preroll();
+  }
+  if (event.phase == ai_keyboard::InputPhase::Pressed) {
+    request_key_cue(app, event.input, false, now);
   }
   return true;
 }
@@ -3420,8 +3527,9 @@ void log_boot_summary() {
            static_cast<int>(ai_keyboard::kSpkI2sDataOutPin));
   ESP_LOGI(kTag, "%s", ai_keyboard::kAudioUnavailableReason);
   ESP_LOGI(kTag,
-           "power policy awake_scheduler=event_deadline deep_sleep_after=%lums battery_sample=%lums automatic_light_sleep=false",
-           static_cast<unsigned long>(kDeepSleepAfterMs),
+           "power policy awake_scheduler=event_deadline deep_sleep_default=%lums battery_sample=%lums automatic_light_sleep=false",
+           static_cast<unsigned long>(
+               ai_keyboard::kDefaultPowerPolicy.deep_sleep_after_ms),
            static_cast<unsigned long>(kAwakePowerSampleIntervalMs));
   ESP_LOGI(kTag,
            "BLE connection power stable_interval=%u-%u stable_latency=%u supervision_timeout=%u",
@@ -3539,8 +3647,19 @@ ai_keyboard::AwakeWaitDecision plan_next_awake_work(AppContext* app,
   // gate is time-based and emits no completion notification when it expires,
   // so outstanding Boot work must publish the exact deadline. Preparing and
   // ReleasePending remain non-runnable while they wait for the Store worker.
+  const auto key_cue_schedule =
+      app->speaker_assets.key_cue_work_schedule(
+          speaker_assets_steps_allowed);
+  planner.add_schedule(key_cue_schedule, "key_cues");
+  deadline_ms = 0;
+  const bool key_cue_deadline =
+      app->speaker_startup_phase == SpeakerStartupPhase::Ready &&
+      app->key_cues.next_deadline_ms(
+          key_cue_output(app), now_ms, &deadline_ms);
+  planner.add_deadline(key_cue_deadline, deadline_ms, "key_cue_output");
   const bool speaker_assets_input_quiet =
       (speaker_assets_schedule.outstanding ||
+       key_cue_schedule.outstanding ||
        speaker_boot_schedule.outstanding) &&
       app->last_input_ms != 0U &&
       now_ms - app->last_input_ms < kSpeakerAssetsInputQuietMs;
@@ -3612,13 +3731,17 @@ ai_keyboard::AwakeWaitDecision plan_next_awake_work(AppContext* app,
   static_cast<void>(bridged_hotkey_work_pending(app));
 
   const auto inactive_ms = now_ms - app->last_user_activity_ms;
-  if (inactive_ms < kDeepSleepAfterMs) {
+  const auto power_policy = power_policy_config(app);
+  if (power_policy.deep_sleep_after_ms == 0U) {
+    // The user turned idle sleep off: no deadline to wait for.
+  } else if (inactive_ms < power_policy.deep_sleep_after_ms) {
     planner.add_deadline(true,
-                         app->last_user_activity_ms + kDeepSleepAfterMs,
+                         app->last_user_activity_ms +
+                             power_policy.deep_sleep_after_ms,
                          "deep_sleep");
   } else {
     const auto deep_sleep = ai_keyboard::evaluate_deep_sleep_policy(
-        power_policy_inputs(app, now_ms));
+        power_policy_inputs(app, now_ms), power_policy);
     if (deep_sleep.deep_sleep_allowed) {
       // A pre-commit operation may have failed without an asynchronous owner
       // event. Retry at a bounded cadence; successful commit never returns.

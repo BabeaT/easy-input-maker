@@ -52,7 +52,8 @@
       terms: 'BabeaT\nDeepSeek\n张姗', local_max_chars: 30, asr_language: 'auto', lights: true, ble_keepalive: true, meeting_ns: 1, meeting_agc: false,
       apps: {'wechat.exe': {flow: 'dm', paste: null}}, recent_apps: ['wechat.exe', 'code.exe', 'windowsterminal.exe']},
     meeting: {on: false, on_air: false, muted: false},
-    kb: {usb: 1, read: false, platform: null, keys: null, busy: false, knob: null, link: 'off', battery: {percent: 82, usb: true, low: false}},
+    snd: {boot: 'factory', slots: {key1: {name: 'kick-808', ms: 420}, press: {name: 'vinyl-scratch', ms: 610}}},
+    kb: {usb: 1, read: false, platform: null, keys: null, busy: false, knob: null, sleep: null, studio_fw: null, link: 'off', battery: {percent: 82, usb: true, low: false}},
   };
   const factoryKeys = () => [['voice', '开麦（出厂 · 右 Win）', 'voice'], ['enter', '回车', 'native'], ['voice', '开麦（出厂 · 右 Alt）', 'voice'],
     ['backspace', '退格', 'native'], ['select_all', '全选', 'native'], ['copy', '复制', 'native'], ['paste', '粘贴', 'native'], ['undo', '撤销', 'native']]
@@ -77,8 +78,9 @@
   const find = id => entries.find(e => e.id === id);
   let levelTimer = null;
 
+  const soundState = () => Object.assign({used: 42435, max: 524288, problem: null, keys: Object.keys(S2.snd.slots).some(k => k !== 'boot'), written: false, pending: true, job: null}, S2.snd);
   const API = {
-    boot: () => ({version: '2.1.0 · 浏览器预览', terminals: ['windowsterminal.exe'], nav: location.hash.slice(1) || null, engine: {state: 'ready', msg: ''},
+    boot: () => ({version: '2.2.0 · 浏览器预览', terminals: ['windowsterminal.exe'], nav: location.hash.slice(1) || null, engine: {state: 'ready', msg: ''},
       settings: S2.settings, flows: FLOWS, edit_prompt: '按照我的口头指令修改下面这段文字。只返回修改后的完整文字，不要解释。\n指令：{{voice}}\n文字：\n{{selection}}',
       meeting: S2.meeting, keyboard: S2.kb, today: today(),
       devices: {mics: ['EasyInput AI Microphone', '麦克风阵列 (Realtek)', 'BabeaT Studio · 蓝牙键盘麦克风'], cables: ['CABLE Input (VB-Audio Virtual Cable)']},
@@ -106,16 +108,23 @@
     },
     mute: () => { S2.meeting.muted = !S2.meeting.muted; return S2.meeting; },
     devices: () => API.boot().devices,
-    kbRead: () => Object.assign(S2.kb, {read: true, platform: 'macos', keys: factoryKeys(), knob: 'scroll'}),
+    kbRead: () => Object.assign(S2.kb, {read: true, platform: 'macos', keys: factoryKeys(), knob: 'scroll', sleep: 30, studio_fw: true}),
     kbSync: ([drafts]) => {
       for (const [i, d] of Object.entries(drafts)) {
-        if (i === 'knob') { S2.kb.knob = d.action; continue; }
+        if (i === 'knob' || i === 'sleep') { S2.kb[i] = d.action; continue; }
         const label = d.action === 'hotkey' ? d.param : d.action === 'text' ? '固定文字' : ACTIONS[d.action][0];
         S2.kb.keys[+i] = {index: +i, action: d.action, label, kind: ACTIONS[d.action][1], param: d.param};
       }
       return S2.kb;
     },
     kbWindows: () => Object.assign(S2.kb, {platform: 'windows'}),
+    sounds: () => soundState(),
+    soundPut: ([slot, name, pcm]) => { S2.snd.slots[slot] = {name, ms: Math.round(atob(pcm).length / 96)}; if (slot === 'boot') S2.snd.boot = 'file'; return soundState(); },
+    soundClear: ([slot]) => { delete S2.snd.slots[slot]; return soundState(); },
+    soundBoot: ([mode]) => { S2.snd.boot = mode; return soundState(); },
+    soundPlay: () => { throw new Error('预览模式不放键盘声音'); },
+    soundWrite: () => { throw new Error('预览模式不写键盘'); },
+    soundCancel: () => true,
     reloadEngine: () => ({state: 'ready', msg: ''}),
     pasteEntry: () => { throw new Error('预览模式不能贴到别的窗口'); },
     exportDay: () => { throw new Error('预览模式不写文件'); },

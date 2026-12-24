@@ -4,6 +4,7 @@
 #include <string>
 
 #include "keyboard/keymap.h"
+#include "keyboard/power_policy.h"
 
 namespace ai_keyboard {
 
@@ -71,6 +72,8 @@ struct ParsedKeyboardConfig {
   std::uint16_t speaker_sync_key_epoch = 0U;
   Keymap keymap = DefaultKeymap();
   EncoderScrollConfig encoder_scroll;
+  // Idle minutes before deep sleep, already normalized. Zero means never.
+  std::uint16_t idle_sleep_minutes = kIdleSleepDefaultMinutes;
 };
 
 struct ConfigParseResult {

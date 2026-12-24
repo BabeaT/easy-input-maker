@@ -8,7 +8,9 @@ UI layer must marshal it to its own thread. User text is never logged.
 import queue
 import threading
 import time
+import wave
 from datetime import date
+from pathlib import Path
 
 import numpy as np
 
@@ -17,6 +19,7 @@ import exporter
 import flows
 import padmap
 import segmenter
+import sound_kit
 import terms
 import voice_core as core
 from history import History
@@ -33,6 +36,7 @@ BATTERY_S = 300
 PAUSE_LIMIT_S = 600
 LOW_BATTERY = 15
 LOAD_RETRY_S = (2, 5)
+SLEEP_MINUTES = (5, 15, 30, 60, 120, 0)  # 0: never
 
 
 class StudioError(Exception):
@@ -206,7 +210,12 @@ class Studio:
         self.engine_ready = threading.Event()
         self.session = None
         self.meeting = Meeting(self)
-        self.kb = dict(path=None, baseline=None, keys=None, platform=None, usb=0, busy=False, knob=None)
+        self.kb = dict(path=None, baseline=None, keys=None, platform=None, usb=0, busy=False, knob=None,
+                       sleep=None, studio_fw=None)
+        self.kit = sound_kit.Kit(Path(data_dir or core.DATA) / "Sounds" / "Keyboard")
+        self.kit_lock = threading.Lock()
+        self.kit_job = None             # {done, total} while sounds are being written
+        self.kit_cancel = threading.Event()
         self.closed = threading.Event()
         self.lights = Lights(deps.light, lambda: self.cfg.get("lights", True))
         self.battery = dict(percent=None, usb=False, low=False)
@@ -240,6 +249,7 @@ class Studio:
 
     def close(self):
         self.closed.set()
+        self.kit_cancel.set()
         self.meeting.stop()
         if self.session:
             self.cancel()
@@ -917,6 +927,8 @@ class Studio:
 
     def set_meeting(self, on):
         if on:
+            if self.kit_job:
+                raise StudioError("正在给键盘写声音，写完再开会议")
             self.meeting.start()
         else:
             self.meeting.stop()
@@ -929,7 +941,8 @@ class Studio:
     def keyboard_state(self):
         k = self.kb
         return dict(usb=k["usb"], read=k["keys"] is not None, platform=k["platform"], keys=k["keys"],
-                    busy=k["busy"], knob=k["knob"], link=self.deps.link_state(), battery=self.battery)
+                    busy=k["busy"], knob=k["knob"], sleep=k["sleep"], studio_fw=k["studio_fw"],
+                    link=self.deps.link_state(), battery=self.battery)
 
     def _kb_path(self):
         devices = self.deps.usb_keyboards()
@@ -937,21 +950,31 @@ class Studio:
             raise StudioError("请用 USB 连接唯一的一块 EasyInput 键盘")
         return devices[0]["path"]
 
-    def _kb_job(self, work):
+    def _kb_claim(self):
         if self.kb["busy"]:
             raise StudioError("正在和键盘通信，请稍等")
         if self.session:
-            raise StudioError("先结束听写再改键位")
+            raise StudioError("先结束听写再改键盘")
         self.kb["busy"] = True
+
+    def _kb_job(self, work):
+        self._kb_claim()
         try:
             path = self._kb_path()
             data, platform, factory = work(path)
             keys = self.deps.decode_keys(data)
             self.kb.update(path=path, baseline=(data, platform, factory), keys=keys, platform=platform,
-                           knob=self.deps.decode_knob(data))
+                           knob=self.deps.decode_knob(data), sleep=self.deps.decode_sleep(data),
+                           studio_fw=self._studio_firmware(path))
         finally:
             self.kb["busy"] = False
         return self.keyboard_state()  # after busy is cleared, so the UI unlocks
+
+    def _studio_firmware(self, path):
+        try:
+            return self.deps.kb_studio_firmware(path)
+        except Exception:
+            return None  # only decides what is offered; the job itself succeeded
 
     def keyboard_read(self):
         def work(path):
@@ -961,7 +984,7 @@ class Studio:
         return self._kb_job(work)
 
     def keyboard_sync(self, drafts):
-        """drafts: {index(str|int): {action, param}, "knob": {action}}"""
+        """drafts: {index(str|int): {action, param}, "knob": {action}, "sleep": {action: minutes}}"""
         base = self.kb["baseline"]
         if not base:
             raise StudioError("先读取键盘")
@@ -971,6 +994,14 @@ class Studio:
                 if d.get("action") not in padmap.KNOBS:
                     raise StudioError("未知旋钮模式")
                 edits["knob"] = padmap.KNOBS[d["action"]]
+                continue
+            if index == "sleep":
+                if d.get("action") not in SLEEP_MINUTES:
+                    raise StudioError("未知的休眠时间")
+                if not self.kb["studio_fw"]:
+                    raise StudioError("改休眠时间需要新固件，先烧录再改" if self.kb["studio_fw"] is False
+                                      else "没读到固件版本，请重新读取键盘")
+                edits["sleep"] = d["action"]
                 continue
             i = int(index)
             if not 0 <= i < 8:
@@ -996,3 +1027,76 @@ class Studio:
         if not base:
             raise StudioError("先读取键盘")
         return self._kb_job(lambda path: (self.deps.kb_platform(path, base, "windows"), "windows", False))
+
+    # ---------- the keyboard's own sounds ----------
+    def sound_state(self):
+        return dict(self.kit.state(), job=self.kit_job)
+
+    def _kit_change(self, change, *args):
+        with self.kit_lock:
+            if self.kit_job:
+                raise StudioError("正在写进键盘，写完再改")
+            change(*args)
+            return self.sound_state()
+
+    def sound_put(self, slot, name, pcm):
+        return self._kit_change(self.kit.put, slot, name, pcm)
+
+    def sound_clear(self, slot):
+        return self._kit_change(self.kit.clear, slot)
+
+    def sound_boot(self, mode):
+        return self._kit_change(self.kit.set_boot, mode)
+
+    def sound_play(self, slot):
+        """Exactly what the keyboard will play, on the computer's speaker."""
+        data = self.kit.sound(slot) if slot in sound_kit.SLOTS else None
+        if not data:
+            raise StudioError("这里还没有声音")
+        self.deps.stop_play()
+        self.kit.folder.mkdir(parents=True, exist_ok=True)
+        path = self.kit.folder / "preview.wav"
+        with wave.open(str(path), "wb") as out:
+            out.setnchannels(1)
+            out.setsampwidth(2)
+            out.setframerate(sound_kit.RATE)
+            out.writeframes(sound_kit.decode(data).tobytes())
+        self.deps.play(path)
+
+    def sound_write(self):
+        """Replace every sound in the keyboard with the set on this computer."""
+        if self.meeting.running:
+            raise StudioError("先结束会议再写声音，键盘收音时不能写")
+        self._kb_claim()
+        try:
+            with self.kit_lock:
+                manifest, payload = sound_kit.bundle(self.kit.sounds())
+                self.kit_job = dict(done=0, total=len(manifest) + len(payload))
+            self.kit_cancel.clear()
+            path = self._kb_path()
+            self.emit("sound", self.sound_state())
+            shown = 0.0
+
+            def progress(done, total):
+                nonlocal shown
+                self.kit_job = dict(done=done, total=total)
+                if time.monotonic() - shown > 0.1 or done == total:
+                    shown = time.monotonic()
+                    self.emit("sound_progress", self.kit_job)
+            digest = self.deps.kb_sounds(path, manifest, payload, progress, self.kit.journal, self.kit_cancel.is_set)
+            self.kit.written = digest.hex()
+            self.kit.save()
+            self.kb["studio_fw"] = self._studio_firmware(path)
+        except TimeoutError:
+            raise StudioError("键盘没有回应，重新插一下 USB 再写") from None
+        except OSError:
+            raise StudioError("和键盘的 USB 通信断了，重新插好再写一次") from None
+        finally:
+            self.kit_job = None
+            self.kb["busy"] = False
+            self.emit("keyboard", self.keyboard_state())
+        return self.sound_state()
+
+    def sound_cancel(self):
+        self.kit_cancel.set()
+        return True

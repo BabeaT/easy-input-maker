@@ -206,6 +206,16 @@ button{font:inherit;color:inherit;cursor:pointer;border:0;background:none;paddin
 .sk.voice{border-color:var(--acid-2)}.sk.studio{border-color:var(--blue)}
 .sk.on{background:#111;color:var(--acid);border-style:solid;border-color:#111;transform:rotate(-2deg)}
 
+/* keyboard sounds */
+.views{gap:6px;margin-bottom:8px}
+.snds{overflow:auto;flex:1;min-height:0;padding:6px 12px}
+.snd{display:flex;align-items:center;gap:10px;font:15px/34px var(--hand);border-bottom:1px dashed #CFC7B6}
+.snd:last-child{border-bottom:0}
+.snd b{font-weight:400;width:72px;flex:none}
+.snd .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.snd .nm.none{color:var(--ink-3)}
+.snd.on{background:var(--acid)}
+
 /* flow page */
 .flows{display:flex;flex-direction:column;gap:12px;margin-top:8px}
 .flow{display:flex;align-items:center;gap:14px;text-align:left;padding:10px 14px;background:#fff;border-radius:4px;box-shadow:0 4px 10px rgba(0,0,0,.08);border:2px solid transparent}

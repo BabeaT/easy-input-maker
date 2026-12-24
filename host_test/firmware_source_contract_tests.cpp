@@ -3520,8 +3520,41 @@ void peripheral_power_lifecycle_is_system_owned_and_ordered() {
 
   assert(app_main.find("esp_reset_reason()") != std::string::npos);
   assert(app_main.find("reset_reason=%d brownout=%d") != std::string::npos);
-  assert(app_main.find("0.4.53-idf-v2-ble-store-v1") !=
+  assert(app_main.find("0.4.54-idf-v2-studio-v1") !=
          std::string::npos);
+}
+
+void key_sounds_yield_to_the_microphone_and_never_own_the_rail() {
+  const auto app_main = read_source("main/app_main.cpp");
+  const auto output = section(app_main,
+                              "ai_keyboard::KeyCueOutput key_cue_output(",
+                              "void service_key_cues(");
+  assert(output.find("!app->audio.streaming()") != std::string::npos);
+  assert(output.find("!app->audio_io_arbiter.microphone_requested()") !=
+         std::string::npos);
+  assert(output.find("SpeakerStartupPhase::Ready") != std::string::npos);
+  const auto cues = section(
+      app_main, "void service_key_cues(", "void service_speaker(");
+  assert(cues.find("peripheral_power") == std::string::npos);
+  assert(cues.find("vTaskDelay") == std::string::npos);
+
+  const auto handler = section(
+      app_main, "bool handle_input_event(", "void load_stored_config(");
+  // The key report is queued before its sound is even requested.
+  assert(handler.find("dispatch_firmware_event(") <
+         handler.find("request_key_cue(app, event.input, false, now);\n  }\n"
+                      "  return true;"));
+
+  const auto supervisor =
+      read_source("main/platform/speaker_assets_supervisor.cpp");
+  const auto job = section(supervisor,
+                           "void SpeakerAssetsSupervisor::advance_key_cue_job(",
+                           "bool SpeakerAssetsSupervisor::release_mailbox_lease(");
+  assert(job.find("!resource_steps_allowed") != std::string::npos);
+  assert(job.find("MALLOC_CAP_SPIRAM") != std::string::npos);
+  // Every sleep decision must use the configured idle time.
+  assert(count_occurrences(app_main, "evaluate_deep_sleep_policy(") == 6U);
+  assert(count_occurrences(app_main, "power_policy_config(app)") == 7U);
 }
 
 void runtime_logs_do_not_emit_user_or_device_identifiers() {
@@ -3704,6 +3737,7 @@ int main() {
   encoder_text_caret_selection_uses_native_keyboard_chords();
   ble_persistence_is_capacity_safe_and_migrated_before_advertising();
   peripheral_power_lifecycle_is_system_owned_and_ordered();
+  key_sounds_yield_to_the_microphone_and_never_own_the_rail();
   runtime_logs_do_not_emit_user_or_device_identifiers();
   usb_microphone_is_uac1_and_uses_the_existing_power_arbiter();
   host_action_uses_shared_payload_and_one_existing_transport_owner();

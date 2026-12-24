@@ -178,6 +178,18 @@ class WinDeps:
         doc, _ = board.configuration(data)
         return padmap.decode_knob(doc["profiles"][0]["encoder"])
 
+    def decode_sleep(self, data):
+        doc, _ = board.configuration(data)
+        minutes = doc.get("idle_sleep_minutes", 30)
+        return minutes if type(minutes) is int and (minutes == 0 or 5 <= minutes <= 240) else 30
+
+    def kb_studio_firmware(self, path):
+        """Whether the keyboard has our firmware; raises if it does not answer."""
+        return board.studio_firmware(board.snapshot(path).get("firmware"))
+
+    def kb_sounds(self, path, manifest, payload, progress, journal, cancelled):
+        return board.write_sounds(path, manifest, payload, progress, journal, cancelled)
+
     def kb_export(self, path):
         return board.export_config(path)
 
