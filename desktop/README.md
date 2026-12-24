@@ -4,7 +4,7 @@
 
 Windows x64 便携包解压后启动 BabeaTStudio.exe。首次使用运行包内的 setup-models.ps1 准备本地模型，已有完整模型可继续沿用。键盘固件和客户端分开更新。
 
-从源码打包，在 Python 环境安装 requirements.txt 和 PyInstaller 6.22.3，再运行 build-windows.ps1。产物在仓库根目录的 build-studio。备份、录音、密钥和模型权重均在本机数据目录管理。
+从源码打包，在 Python 环境安装 requirements.txt 和 PyInstaller 6.22.3，再运行 build-windows.ps1。产物在仓库根目录的 build-studio。装了 Inno Setup 6 时会同时生成安装程序（installer.iss，按用户安装，不需要管理员权限，卸载不删数据）。备份、录音、密钥和模型权重均在本机数据目录管理。
 
 Windows 本地 AI 语音输入法、八键配置、USB／BLE 麦克风与会议音频转发实验客户端。研发状态与已知故障见根目录 HANDOFF.md。
 
@@ -12,20 +12,24 @@ Windows 本地 AI 语音输入法、八键配置、USB／BLE 麦克风与会议�
 
 托盘常驻的语音输入：按住键盘 KEY1 说话，松开后文字进入光标所在窗口；点按一次可连续口述，再按一次结束，Esc 作废。主窗口是 BLACKBOOK 风格的本子（TODAY / TAPES / FLOW / PADS / WORDS / LIVE / RULES）。
 
-- 触发：系统键盘钩子接管右 Win（出厂 KEY1）、右 Alt（出厂 KEY3 与电脑键盘）以及 F13–F17（新固件同步后的 PAD）。被接管的键不会传给其他程序。可在 RULES 页改。
-- 识别：启动时后台并行加载并预热本地模型；按下即开始收音，模型未就绪时音频先缓存。
-- 笔法：RAW 本地去口头禅；CLEAN / BARS / REMIX / DM / AI 改选中走用户自带的 OpenAI 兼容接口（默认 DeepSeek），流式返回，20 秒无结果退回原话。密钥只存在 Windows 凭据管理器。
-- 上屏：剪贴板粘贴后还原原剪贴板，并标记不进入 Win+V 历史；目标窗口变化时只复制不粘贴。
-- 记录：文字长期保存在本机 SQLite；录音保留 24 小时后自动删除。
-- 会议：会议转发与听写共用一路采集；听写期间会议端自动送静音（可关），F17 / PAD 8 切换会议静音。
+- 触发：系统键盘钩子接管右 Win（出厂 KEY1）、右 Alt（出厂 KEY3 与电脑键盘）以及 F13–F20（新固件同步后的 PAD 和旋钮）。被接管的键不会传给其他程序。可在 RULES 页改。
+- 识别：启动时后台并行加载并预热本地模型；按下即开始收音，模型未就绪时音频先缓存。长口述在停顿处断句，边说边识别（segmenter.py）。字取自整句模型，标点和大小写取自实时模型（marks.py）。
+- 麦克风：键盘 USB → 键盘蓝牙 → Windows 默认麦克风。蓝牙连接常驻，中断后接着录（ble_link.py）。
+- 旋钮（PADS 里选「听写旋钮」，需要新固件）：录音时按下暂停、转动换笔法；上屏后 1 分钟内转动换另一版；其他时候照常滚动。
+- 词库：WORDS 里的专有名词按读音和写法在本机纠正；使用 AI 笔法时，最多 80 个词会随提示词发给接口。
+- 笔法：RAW 和 30 字以内的 CLEAN 在本地处理；其余 CLEAN / BARS / REMIX / DM / AI 改选中走用户自带的 OpenAI 兼容接口（默认 DeepSeek），流式返回，8 秒没有新内容或按 Esc 时退回原话。改选中失败时不动原文。密钥只存在 Windows 凭据管理器。
+- 上屏：剪贴板粘贴后还原原剪贴板，并标记不进入 Win+V 历史；目标窗口变化或以管理员身份运行时只复制不粘贴。终端用 Shift+Insert，换行改成空格。每个软件可以单独设笔法和上屏方式。
+- 记录：文字长期保存在本机 SQLite；录音边录边写盘，保留 24 小时后自动删除；意外退出后下次启动会找回。可按天导出 Markdown / Word。
+- 会议：会议转发与听写共用一路采集；听写期间会议端自动送静音（可关），F17 / PAD 8 切换会议静音。会议有单独的降噪和增益设置，开会时不播放提示音。
+- 状态：键盘灯显示录音、改稿、完成、出错；顶栏和托盘显示键盘电量，低于 15% 提醒一次。
 - 日志：`%LOCALAPPDATA%\BabeaVoice\logs\studio.log`，只记录代码位置，不记录用户文本。
 
-安装：在 `setup.ps1`、`setup-models.ps1` 之后运行 `setup-fonts.ps1` 下载界面字体（OFL / Apache 2.0，不入库）。回家测试步骤见 `docs/studio/02-P0-回家测试清单.md`。旧版 Tkinter 界面仍可用 `.venv/Scripts/python.exe client.py` 启动。
+安装：在 `setup.ps1`、`setup-models.ps1` 之后运行 `setup-fonts.ps1` 下载界面字体（OFL / Apache 2.0，不入库）。测试步骤见 `docs/studio/03-第二轮回家测试清单.md`。旧版 Tkinter 界面仍可用 `.venv/Scripts/python.exe client.py` 启动。
 
 纯逻辑测试可在任意系统运行：
 
 ```powershell
-& .venv/Scripts/python.exe -m unittest test_machine test_flows test_history test_padmap test_services
+& .venv/Scripts/python.exe -m unittest test_segmenter test_marks test_machine test_flows test_history test_padmap test_services test_studio_extra test_ble_link
 ```
 
 ## 新电脑安装
@@ -61,6 +65,8 @@ g++ -std=c++17 -I../components/keyboard/include voice_probe.cpp -o .venv/voice_p
 g++ -std=c++17 -I../components/keyboard/include protocol_probe.cpp ../components/keyboard/src/config_receiver.cpp ../components/keyboard/src/config_payload.cpp ../components/keyboard/src/keymap.cpp -o .venv/protocol_probe.exe
 & .venv/Scripts/python.exe -m unittest test_client test_integration test_wireless
 ```
+
+长时间收音用 `soak_test.py` 检查，只输出计数。`test_windows` 检查 Windows 接口，不需要麦克风和键盘。
 
 测试使用模型内附样例，实际麦克风和会议端仍需单独验证。备份校验测试单独运行，使用 ESP-IDF 的 Python 执行 test_backup.py 并传入 IDF 根目录。backup_flash.py 是人工确认下载模式与完整身份后的只读备份工具，禁止自动用于正常运行的设备。
 

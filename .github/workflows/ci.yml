@@ -62,6 +62,17 @@ jobs:
           cache-dependency-path: desktop/requirements.txt
       - run: pip install -r requirements.txt
       # test_client needs the speech models and is run on the user's computer.
-      - run: >
-          python -m unittest test_windows test_segmenter test_marks test_machine test_padmap test_flows
-          test_history test_services test_studio_extra test_ble_link test_wireless test_integration
+      - shell: bash
+        run: >
+          set -o pipefail; python -X faulthandler -m unittest test_windows test_segmenter test_marks test_machine
+          test_padmap test_flows test_history test_services test_studio_extra test_ble_link test_wireless
+          test_integration 2>&1 | tee "$RUNNER_TEMP/tests.txt"
+      # Readable without signing in, unlike the log.
+      - if: failure()
+        shell: python
+        run: |
+          import os, pathlib, re
+          text = pathlib.Path(os.environ["RUNNER_TEMP"], "tests.txt").read_text("utf-8", "replace")
+          for part in re.split(r"={60,}\n", text)[1:9] or [text[-3000:]]:
+              body = part[:1200] + ("\n...\n" + part[-1800:] if len(part) > 3000 else part[1200:])
+              print("::error::" + body.replace("%", "%25").replace("\r", "").replace("\n", "%0A"))

@@ -134,7 +134,7 @@ class Meeting:
         if self.running:
             return
         s = self.studio
-        source = s.source()
+        source = s.source(from_pad=True)  # a meeting is about the keyboard microphone
         opts = s.audio_options(meeting=True)
         if not opts.get("cable"):
             raise StudioError("没找到 VB-CABLE，请先安装并在 LIVE 页选择 CABLE Input")
