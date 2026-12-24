@@ -43,7 +43,7 @@ import voice_core as core  # noqa: E402
 from capsule import Capsule  # noqa: E402
 from machine import VOICE_ACTIONS, DictationMachine  # noqa: E402
 
-VERSION = "2.4.0"
+VERSION = "2.5.0"
 FREE_WEB_MS = 60_000  # the closed book gives its web engine memory back after this
 APP_KEY = "BabeaT-Studio-2"
 FONTS = HERE / "ui" / "fonts"
@@ -275,6 +275,7 @@ class StudioApp:
             self.window.setMinimumSize(1100, 760)
             view = QWebEngineView(self.window)
             view.settings().setAttribute(QWebEngineSettings.PlaybackRequiresUserGesture, False)
+            view.page().permissionRequested.connect(self.on_permission)
             channel = QWebChannel(view.page())  # dies with the page; the bridge stays
             channel.registerObject("studio", self.bridge)
             view.page().setWebChannel(channel)
@@ -306,6 +307,14 @@ class StudioApp:
         if mode == "toggle" or self.machine.latched:
             return "一直在录 · 再按一下收工 · Esc 作废"
         return "按住说 · 松开就塞进去 · 点一下可以一直录"
+
+    def on_permission(self, request):
+        """Our own page may record sound, in play mode, when the user opens the microphone."""
+        wanted = request.permissionType().name == "MediaAudioCapture" and request.origin().scheme() == "file"
+        if wanted and self.studio.play["on"]:
+            request.grant()
+        else:
+            request.deny()
 
     def set_play(self, on):
         """Writing the keyboard takes a moment, so never on the UI thread."""

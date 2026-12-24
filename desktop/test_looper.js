@@ -1,18 +1,19 @@
 'use strict';
 /* node test_looper.js: the loop recorder, sample by sample. */
-const assert = require('assert'), {LoopCore, MixTap, firstLoop} = require('./ui/looper.js');
+const assert = require('assert'), {LoopCore, MixTap, Gate, chirp, findDelay, firstLoop} = require('./ui/looper.js');
 const RATE = 1000 * 8, N = 128, near = (a, b, why) => assert(Math.abs(a - b) < 1e-4, `${why}: ${a} != ${b}`);
 const buf = (s = 60) => [new Float32Array(RATE * s + 800), new Float32Array(RATE * s + 800)];
 
 /* A page and its clock: hits are single-sample clicks, results are read back per frame. */
 class Rig {
-  constructor() { this.out = [[], [], [], [], []]; this.clicks = new Map(); this.said = []; this.core = new LoopCore(RATE, m => this.said.push(m)); this.tap = new MixTap(m => this.said.push(m)); this.t = 0; }
+  constructor() { this.out = [[], [], [], [], []]; this.clicks = new Map(); this.voice = new Map(); this.said = []; this.core = new LoopCore(RATE, m => this.said.push(m)); this.tap = new MixTap(m => this.said.push(m)); this.t = 0; }
   hit(at, v = 1) { this.clicks.set(at, (this.clicks.get(at) || 0) + v); }
+  sing(at, v = 1) { this.voice.set(at + MIC, v); } // arrives late
   to(frame) {
     while (this.t < frame) {
-      const L = new Float32Array(N); for (let k = 0; k < N; k++) L[k] = this.clicks.get(this.t + k) || 0;
+      const L = new Float32Array(N), M = new Float32Array(N); for (let k = 0; k < N; k++) { L[k] = this.clicks.get(this.t + k) || 0; M[k] = this.voice.get(this.t + k) || 0; }
       const outs = this.out.map(() => [new Float32Array(N), new Float32Array(N)]);
-      this.core.process(this.t, [L, L], outs, N); this.tap.process(this.t, outs[0], N);
+      this.core.process(this.t, [L, L], [M], outs, N); this.tap.process(this.t, outs[0], N);
       outs.forEach((o, q) => { for (let k = 0; k < N; k++) if (Math.abs(o[0][k]) > 1e-6) this.out[q][this.t + k] = o[0][k]; });
       this.t += N;
     }
@@ -21,7 +22,7 @@ class Rig {
   state(q) { return this.core.tracks[q].state; }
   do(c) { this.core.command(c); }
 }
-const BAR = RATE * 2; // 120 BPM
+const MIC = 900, BAR = RATE * 2; // 120 BPM
 const first = (r, hits = [0, 4000, 8000]) => { // one bar starting at 16000
   r.do({do: 'rec', i: 0, at: 16000, buf: buf(), first: true}); for (const h of hits) r.hit(16000 + h); r.to(16000 + BAR - 1000);
   r.do({do: 'close', i: 0, end: r.t, len: BAR, hits: hits.map(h => 16000 + h)});
@@ -86,6 +87,29 @@ const tests = {
   'export takes exactly the frames asked for'() {
     const r = new Rig(); first(r, [4000]); const e = 16000 + BAR; r.tap.command({do: 'tap', from: e + BAR, frames: BAR}); r.to(e + 3 * BAR); const w = r.said.filter(m => m.wav), all = w.flatMap(m => [...m.wav]);
     assert.equal(all.length, BAR * 2); assert.equal(all[8000], 32767); assert.deepEqual(w.map(m => m.last), [...Array(w.length - 1).fill(false), true]);
+  },
+  'the microphone closes by itself, on the beat, with pads in the same take'() {
+    const r = new Rig(), at = 16000, e = at + BAR; r.do({do: 'rec', i: 0, at, buf: buf(), first: true, len: BAR, mic: MIC});
+    r.sing(at - 200); r.sing(at - 2000); r.sing(at + 500); r.hit(at + 4000); r.sing(e - 100); r.sing(e + 300); r.to(e + 2 * BAR); assert.equal(r.state(0), 'play'); assert.deepEqual(r.core.master, {start: at, len: BAR});
+    assert.deepEqual(r.heard(0, e + BAR, e + 2 * BAR), [500, 4000, BAR - 200, BAR - 100].map(h => e + BAR + h)); assert.deepEqual(r.heard(0, e + 60, e + 600), [e + 500]);
+  },
+  'a sung track and a sung overdub on running loops'() {
+    const r = new Rig(); first(r, [4000]); const e = 16000 + BAR; r.to(e + 5000); r.do({do: 'rec', i: 3, at: e + BAR, buf: buf(), len: 2 * BAR, mic: MIC}); r.sing(e + BAR + 700); r.sing(e + 2 * BAR + 800); r.to(e + 4 * BAR);
+    assert.equal(r.core.tracks[3].len, 2 * BAR); assert.deepEqual(r.heard(3, e + 3 * BAR, e + 4 * BAR), [e + 3 * BAR + 700]); r.do({do: 'dub', i: 0, at: e + 5 * BAR, len: BAR, mic: MIC, buf: buf(2)}); r.sing(e + 5 * BAR + 900); r.sing(e + 6 * BAR - 100); r.sing(e + 6 * BAR + 1200);
+    r.to(e + 6 * BAR); assert.equal(r.state(0), 'play'); r.to(e + 8 * BAR); assert.deepEqual(r.heard(0, e + 7 * BAR, e + 8 * BAR), [900, 4000, BAR - 100].map(h => e + 7 * BAR + h)); assert.equal(r.said.at(-1).tracks[0].state, 'play');
+  },
+  'throwing a sung take away'() {
+    const r = new Rig(); first(r, [4000]); const e = 16000 + BAR; r.to(e + 100); r.do({do: 'dub', i: 0, at: e + BAR, len: BAR, mic: MIC, buf: buf(2)}); r.sing(e + BAR + 900); r.to(e + BAR + 3000); r.do({do: 'drop', i: 0}); r.to(e + 4 * BAR);
+    assert.deepEqual(r.heard(0, e + 3 * BAR, e + 4 * BAR), [e + 3 * BAR + 4000]); r.do({do: 'rec', i: 1, at: e + 5 * BAR, buf: buf(), len: BAR, mic: MIC}); r.do({do: 'drop', i: 1}); r.to(e + 7 * BAR); assert.equal(r.state(1), 'empty');
+  },
+  'the gate opens in time and closes on noise'() {
+    const g = new Gate(48000), x = new Float32Array(48000), y = new Float32Array(48000); for (let k = 0; k < x.length; k++) x[k] = (k % 2 ? 1 : -1) * .003; for (let k = 20000; k < 22000; k++) x[k] = .5 * Math.sin(k * .1); g.process(x, y);
+    assert.equal(y[15000], 0); near(y[20192 + 100], x[20100], 'attack kept'); assert.equal(y[45000], 0);
+  },
+  'measuring the delay through a poor microphone'() {
+    const rate = 44100, x = new Float32Array(rate * 4), c = chirp(rate), marks = [0, 1, 2, 3, 4].map(k => Math.round(rate * (.1 + .7 * k))); let q = 7; const noise = () => (q = q * 16807 % 2147483647) / 1073741823 - 1;
+    for (let k = 0; k < x.length; k++) x[k] = noise() * .02; for (const m of marks) for (let k = 0; k < c.length; k++) { x[m + 5733 + k] += c[k] * .08; x[m + 6900 + k] -= c[k] * .04; }
+    const d = findDelay(x, marks, rate); assert(Math.abs(d - 5733 / rate) < .0005, 'got ' + d); for (let k = 0; k < x.length; k++) x[k] = noise() * .1; assert.equal(findDelay(x, marks, rate), null);
   },
   'length of the first loop'() {
     assert.deepEqual(firstLoop(3.8, 120, true), {seconds: 4, bpm: 120}); assert.deepEqual(firstLoop(.3, 120, true), {seconds: 2, bpm: 120});

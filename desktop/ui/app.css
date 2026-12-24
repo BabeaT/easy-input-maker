@@ -409,7 +409,7 @@ body.play #playTabs{display:flex}
 .fxrow .tick{width:20px;height:20px;border:2.5px solid #111;border-radius:4px}.fxrow.on .tick{background:var(--acid)}.fxrow.on .tick::before{content:"✓";font:15px/15px var(--ui)}
 .fxrow .os{display:flex;gap:8px;font:13px var(--hand)}.fxrow select.inp{font-size:13px;padding:2px 4px}
 /* five loops */
-#loopStrip{display:grid;grid-template-columns:auto repeat(5,1fr);gap:7px;margin-bottom:14px;align-items:stretch}
+#loopStrip{display:grid;grid-template-columns:auto repeat(5,1fr) 58px;gap:7px;margin-bottom:14px;align-items:stretch}
 #loopStrip .mini{border-color:#D6CFC1}#loopStrip .mini button{border-color:#D6CFC1;color:#D6CFC1}#loopStrip .mini button.on{background:var(--acid);color:#111}
 .lt{position:relative;overflow:hidden;border-radius:4px;background:#2A2825;color:#D6CFC1;padding:6px 8px;text-align:left;white-space:nowrap;font:12px/1.2 var(--ui)}
 .lt b{font:400 15px/1 var(--display);margin-right:6px}.lt em,.mx em,.bp em{font-style:normal}
@@ -425,3 +425,5 @@ body.play #playTabs{display:flex}
 .mx[data-state=play] em,.mx[data-state=dub] em{color:#4E6200}.mx[data-state=rec] em{color:var(--rec)}#playR .mx input[type=range]{width:100%}
 #beatStatus{position:relative;z-index:2}
 @media (max-height:820px){#playL>.sp{display:none}}
+#micBtn b{font:15px/1 var(--hand)}#micBtn[data-state=on]{background:#6B1F18;color:#fff}#micBtn[data-state=on]::after{background:var(--rec)}
+#micLevel{position:relative;height:12px;border-radius:3px;background:#C9BC9F;overflow:hidden;margin-top:10px}#micLevel::after{content:"";position:absolute;inset:0 auto 0 0;width:calc(var(--p,0)*100%);background:#4E6200}#micLevel[data-hot="1"]::after{background:var(--rec)}

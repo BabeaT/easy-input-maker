@@ -3,6 +3,7 @@
 
    pads  -> FxChain ----+-> mix -> volume -> soft clip -> speakers
                         +-> looper (records) -> 5 x FxChain -> fader -> mix
+   mic -> gate -> looper (and to the headphones, if wanted)
    rhythm (click, or the kit's beat while looping) --------------> mix      */
 const WORKLET = `registerProcessor('beat-fx', class extends AudioWorkletProcessor {
   static get parameterDescriptors() { return [{name: 'crush', defaultValue: 0, minValue: 0, maxValue: 1, automationRate: 'k-rate'}]; }
@@ -48,7 +49,7 @@ class FxChain {
     n.phaseOut = g(); n.phaseWet = g(0); n.phaseLfo = x.createOscillator(); n.phaseLfo.start(); n.phaseBack = g(.45);
     n.pump = g(); n.pumpDepth = g(0); n.pan = x.createStereoPanner(); n.panDepth = g(0); n.panLfo = x.createOscillator(); n.panLfo.start();
     n.dry = g(); n.echoIn = g(0); n.echo = x.createDelay(4); n.echoBack = g(.5); n.echoHp = f('highpass', 180); n.echoLp = f('lowpass', 4200);
-    n.spaceIn = g(0); n.space = x.createConvolver(); n.out = out;
+    n.spaceIn = g(0); n.space = new ConvolverNode(x, {buffer: host.hall(this.spaceSize = 1.8), disableNormalization: true, channelCount: 2, channelCountMode: 'explicit'}); n.out = out;
     n.bus.connect(n.lp).connect(n.hp); n.hp.connect(n.driveDry).connect(n.driveOut); n.hp.connect(n.hot).connect(n.shape).connect(n.driveWet).connect(n.driveOut);
     n.driveOut.connect(n.work); n.work.connect(n.phaseOut);
     let node = n.work; n.phaseStages = [];
@@ -101,23 +102,51 @@ class BeatEngine {
     const x = this.ctx, g = v => { const n = x.createGain(); n.gain.value = v; return n; };
     const glue = `registerProcessor('looper', class extends AudioWorkletProcessor {
       constructor() { super(); this.core = new LoopCore(sampleRate, m => this.port.postMessage(m)); this.port.onmessage = e => this.core.command(e.data); }
-      process(inputs, outs) { this.core.process(currentFrame, inputs[0], outs, outs[0][0].length); return true; } });
+      process(inputs, outs) { this.core.process(currentFrame, inputs[0], inputs[1], outs, outs[0][0].length); return true; } });
     registerProcessor('tap', class extends AudioWorkletProcessor {
       constructor() { super(); this.tap = new MixTap(m => this.port.postMessage(m, [m.wav.buffer])); this.port.onmessage = e => this.tap.command(e.data); }
-      process(inputs, outs) { this.tap.process(currentFrame, inputs[0], outs[0][0].length); return true; } });`;
-    const url = URL.createObjectURL(new Blob([WORKLET, LoopCore.toString(), MixTap.toString(), glue].map(s => s + '\n'), {type: 'text/javascript'}));
+      process(inputs, outs) { this.tap.process(currentFrame, inputs[0], outs[0][0].length); return true; } });
+    registerProcessor('gate', class extends AudioWorkletProcessor {
+      constructor() { super(); this.gate = new Gate(sampleRate); this.port.onmessage = e => { this.gate.on = e.data; }; }
+      process(inputs, outs) { this.gate.process(inputs[0][0], outs[0][0]); return true; } });`;
+    const url = URL.createObjectURL(new Blob([WORKLET, LoopCore.toString(), MixTap.toString(), Gate.toString(), glue].map(s => s + '\n'), {type: 'text/javascript'}));
     await x.audioWorklet.addModule(url); URL.revokeObjectURL(url);
     const n = this.n = {}; n.mix = g(1); n.vol = g(.85); n.clip = x.createWaveShaper(); n.clip.curve = this.curve(v => Math.abs(v) < .7 ? v : Math.sign(v) * (.7 + .28 * Math.tanh((Math.abs(v) - .7) / .28)));
     n.quarter = g(.25); n.mix.connect(n.vol).connect(n.quarter).connect(n.clip).connect(x.destination); n.click = g(.5); n.click.connect(x.destination); n.side = g(1); n.side.connect(n.mix);
-    n.looper = new AudioWorkletNode(x, 'looper', {numberOfOutputs: 5, outputChannelCount: [2, 2, 2, 2, 2], channelCount: 2, channelCountMode: 'explicit'});
+    n.looper = new AudioWorkletNode(x, 'looper', {numberOfInputs: 2, numberOfOutputs: 5, outputChannelCount: [2, 2, 2, 2, 2], channelCount: 2, channelCountMode: 'explicit'});
     n.looper.port.onmessage = e => this.onloop(e.data);
     // Its own node: hung on the looper it would close a circle, and those are silent.
     n.tap = new AudioWorkletNode(x, 'tap', {channelCount: 2, channelCountMode: 'explicit'}); n.tap.port.onmessage = e => this.onwav(e.data); n.clip.connect(n.tap).connect(x.destination);
-    n.padOut = g(1); n.padOut.connect(n.mix); n.padOut.connect(n.looper);
+    n.padOut = g(1); n.padOut.connect(n.mix); n.padOut.connect(n.looper, 0, 0);
     this.pads = new FxChain(this, n.padOut); n.speed = x.createConstantSource(); n.speed.offset.value = 0; n.speed.start(); this.pads.onTape = v => this.smooth(n.speed.offset, v, .06);
     this.tracks = Array.from({length: 5}, (_, i) => { const fader = g(1); fader.connect(n.mix); return {fader, fx: null}; });
+    n.gain = g(1); n.low = x.createBiquadFilter(); n.low.type = 'highpass'; n.low.frequency.value = 60;
+    n.gate = new AudioWorkletNode(x, 'gate', {channelCount: 1, channelCountMode: 'explicit', outputChannelCount: [1]}); n.hear = g(0); n.meter = x.createAnalyser(); n.meter.fftSize = 2048;
+    n.ear = new AudioWorkletNode(x, 'tap', {channelCount: 2, channelCountMode: 'explicit'});
+    n.gain.connect(n.low).connect(n.gate); n.gate.connect(n.looper, 0, 1); n.gate.connect(n.hear).connect(n.mix); n.low.connect(n.meter); n.gate.connect(n.ear).connect(x.destination);
     return this;
   }
+
+  async openMic(id) {
+    this.closeMic(); const raw = {echoCancellation: false, noiseSuppression: false, autoGainControl: false};
+    const stream = await navigator.mediaDevices.getUserMedia({audio: id ? {...raw, deviceId: {exact: id}} : raw});
+    this.stream = stream; this.voice = this.ctx.createMediaStreamSource(stream); this.voice.connect(this.n.gain); return stream.getAudioTracks()[0];
+  }
+  closeMic() { if (this.voice) this.voice.disconnect(); if (this.stream) this.stream.getTracks().forEach(t => { t.onended = null; t.stop(); }); this.voice = this.stream = null; }
+  /* When it has not been measured: what the browser says about both ways. */
+  guessDelay() { const c = this.ctx, s = this.stream && this.stream.getAudioTracks()[0].getSettings(); return (c.baseLatency || 0) + (c.outputLatency || 0) + (s && s.latency || .02) + .004; }
+  /* Plays five chirps and listens for them. Seconds, or null. */
+  async measure() {
+    const x = this.ctx, rate = x.sampleRate, tone = chirp(rate), b = x.createBuffer(1, tone.length, rate), start = x.currentTime + .3, marks = [0, 1, 2, 3, 4].map(k => .05 + k * .7), parts = [];
+    b.copyToChannel(tone, 0); const g = x.createGain(); g.gain.value = .7; g.connect(x.destination); this.gateOn(false);
+    const done = new Promise((ok, no) => { this.n.ear.port.onmessage = e => { parts.push(e.data.wav); if (e.data.last) ok(); }; setTimeout(() => no(new Error('麦克风没有声音进来')), 8000); });
+    this.n.ear.port.postMessage({do: 'tap', from: this.frame(start), frames: this.frame(3.6)});
+    for (const m of marks) { const s = x.createBufferSource(); s.buffer = b; s.connect(g); s.start((this.frame(start) + this.frame(m)) / rate); }
+    try { await done; } finally { g.disconnect(); this.gateOn(this.gated); }
+    const heard = new Float32Array(this.frame(3.6)); let k = 0; for (const p of parts) for (let i = 0; i < p.length; i += 2) heard[k++] = p[i] / 32768;
+    return findDelay(heard, marks.map(m => this.frame(m)), rate);
+  }
+  gateOn(on) { this.n.gate.port.postMessage(on); }
   /* A track gets its effects when it is first used. */
   track(i) {
     const t = this.tracks[i]; if (t.fx) return t; t.fx = new FxChain(this, t.fader); t.fx.setBpm(this.bpm); for (const id in this.pads.opt) t.fx.option(id, this.pads.opt[id]);

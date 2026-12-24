@@ -23,7 +23,9 @@ const FX = {
 };
 const FX_DEFAULT = ['filter', 'echo', 'space', 'stutter', 'tape', 'crush'];
 const freshFx = () => Object.keys(FX).map(id => ({id, on: FX_DEFAULT.includes(id), opt: Object.fromEntries(Object.entries(FX[id].opts).map(([k, o]) => [k, o[2]]))}));
-const freshSetup = () => { const k = SOUNDS.KITS[0]; return {v: 1, kit: k.id, bpm: k.bpm, vol: 85, pads: k.pads.map(p => ({...p})), fx: freshFx(), mine: [], rhythm: 'click', nudge: 0}; };
+/* delay: milliseconds, null until measured; out: the speaker's own delay at that time */
+const freshMic = () => ({device: '', bars: 2, gain: 100, gate: true, hear: false, delay: null, out: 0});
+const freshSetup = () => { const k = SOUNDS.KITS[0]; return {v: 1, kit: k.id, bpm: k.bpm, vol: 85, pads: k.pads.map(p => ({...p})), fx: freshFx(), mine: [], rhythm: 'click', nudge: 0, mic: freshMic()}; };
 
 /* Anything read from disk is repaired rather than trusted. */
 function repairSetup(raw, samples) {
@@ -35,7 +37,7 @@ function repairSetup(raw, samples) {
     .map(f => ({id: f.id, on: !!f.on, opt: Object.fromEntries(Object.entries(FX[f.id].opts).map(([k, o]) => [k, o[1].some(([v]) => v === (f.opt || {})[k]) ? f.opt[k] : o[2]]))}));
   for (const f of base.fx) if (!fx.some(g => g.id === f.id)) fx.push({...f, on: false});
   if (!fx.some(f => f.on)) fx[0].on = true;
-  return {v: 1, kit: String(raw.kit || base.kit), rhythm: ['click', 'beat', 'off'].includes(raw.rhythm) ? raw.rhythm : 'click', nudge: num(raw.nudge, 0, 120, 0),
+  return {v: 1, kit: String(raw.kit || base.kit), rhythm: ['click', 'beat', 'off'].includes(raw.rhythm) ? raw.rhythm : 'click', nudge: num(raw.nudge, 0, 120, 0), mic: (m => ({device: String(m.device || '').slice(0, 200), bars: [1, 2, 4, 8].includes(m.bars) ? m.bars : 2, gain: num(m.gain, 0, 400, 100), gate: m.gate !== false, hear: m.hear === true, delay: m.delay === null || m.delay === undefined ? null : num(m.delay, 0, 600, null), out: num(m.out, 0, 2000, 0)}))(raw.mic || {}),
     bpm: num(raw.bpm, 50, 200, base.bpm), vol: num(raw.vol, 0, 100, 85), pads: pads(raw.pads, base.pads), fx,
     mine: (Array.isArray(raw.mine) ? raw.mine : []).filter(m => m && m.name).slice(0, 12).map(m => ({id: String(m.id), name: String(m.name).slice(0, 20), bpm: num(m.bpm, 50, 200, 92), pads: pads(m.pads, base.pads)}))};
 }
@@ -152,7 +154,7 @@ function startRhythm(kind) {
   d.timer = setInterval(() => {
     while (d.at < e.ctx.currentTime + .14) {
       const len = d.len, late = d.step % 2 ? len * (kit.id === 'street' || kit.id === 'night' ? .16 : 0) : 0, side = !loopEmpty() || !!L.rec, wait = t => (t - e.ctx.currentTime) * 1000;
-      if (kind === 'click') { if (d.step % 4 === 0) e.tick(d.at, d.step % 16 === 0); }
+      if (kind === 'click') { const r = L.rec; if (d.step % 4 === 0 && !(r && r.auto && r.first && d.at > r.end - .02)) e.tick(d.at, d.step % 16 === 0); }
       else for (const [i, row] of Object.entries(kit.beat)) {
         const c = row[d.step % row.length], pad = B.setup.pads[i]; if (c === '.' || !pad || pad.mode === 'loop') continue;
         const v = e.hit('pad' + i, pad, d.at + late, c === 'o' ? .45 : .9, side); if (v && pad.mode === 'hold') e.end(v, d.at + len * 2);
@@ -173,11 +175,11 @@ function setTempo(v, quiet) {
 /* ---------- five loops ----------
    Recording waits for the first hit, except the first track with a rhythm on,
    which starts on the bar after a count-in. L.tracks mirrors the audio thread. */
-const L = {tracks: Array.from({length: 5}, (_, i) => ({i, state: 'empty', gone: false, layer: false, layerOn: true, len: 0, anchor: 0, amount: {}, vol: 100})), master: null, cur: 0, last: [], rec: null, out: null, timer: 0};
+const L = {tracks: Array.from({length: 5}, (_, i) => ({i, state: 'empty', gone: false, layer: false, layerOn: true, len: 0, anchor: 0, amount: {}, vol: 100})), master: null, cur: 0, last: [], rec: null, out: null, mic: {on: false, busy: false, name: '', level: 0, list: []}};
 const TAKE_MAX = 57;
 const loopEmpty = () => L.tracks.every(t => t.state === 'empty');
 const clock = () => B.engine.ctx.currentTime;
-function onLoopState(m) { m.tracks.forEach((s, i) => Object.assign(L.tracks[i], s)); L.master = m.master; paintLoops(); }
+function onLoopState(m) { m.tracks.forEach((s, i) => Object.assign(L.tracks[i], s)); L.master = m.master; const r = L.rec; if (r && r.auto && r.sent && clock() > r.end - .1 && L.tracks[r.i].state === 'play') sungTake(); paintLoops(); }
 const buffers = frames => [new Float32Array(frames), new Float32Array(frames)];
 
 function setLayer(layer) { B.layer = layer; renderGrid(); paintKnob(); }
@@ -187,13 +189,23 @@ function startTake(i) {
   e.track(i).fx.sliceAt = len => { if (!L.master) return clock(); const s = L.master.start / e.ctx.sampleRate; return s + Math.floor((clock() - s) / len) * len; };
   if (kind === 'rec') { for (const x of first ? L.tracks : [t]) resetTrack(x); } else if (t.amount.tape) { t.amount.tape = 0; e.track(i).fx.set('tape', 0); }
   const r = L.rec = {i, kind, first, steady, hits: [], sent: false, at: 0}; L.cur = i;
-  if (steady) {
+  if (L.mic.on) { // the length is fixed beforehand and the take closes by itself: no knob to be heard
+    const rate = e.ctx.sampleRate, bar = 240 / B.setup.bpm, want = B.setup.mic.bars * bar; let at, len; Object.assign(r, {auto: true, steady: first, peak: 0});
+    if (first) { if (!B.demo) startRhythm(B.setup.rhythm === 'beat' ? 'beat' : 'click'), at = B.demo.at + 16 * B.demo.len; else at = nextBar(); at = e.frame(at); len = e.frame(want); }
+    else {
+      const M = L.master.len; len = kind === 'dub' ? t.len : Math.max(1, Math.min(Math.floor(60 * rate / M), Math.ceil(want * rate / M - .01))) * M;
+      const from = kind === 'dub' ? t.anchor : L.master.start, step = kind === 'dub' ? t.len : M; at = from + Math.ceil((e.frame(clock() + .5) - from) / step) * step;
+    }
+    r.at = at / rate; r.end = (at + len) / rate; r.sent = true; const mic = e.frame(micDelay() / 1000), nudge = first ? 0 : e.frame(B.setup.nudge / 1000);
+    e.loop({do: kind, i, at, len, mic, nudge, first, buf: buffers(kind === 'dub' ? len : len + e.frame(.5))});
+  } else if (steady) {
     if (!B.demo) { startRhythm(B.setup.rhythm); r.at = B.demo.at + 16 * B.demo.len; } // one bar to count in
-    else { const d = B.demo; r.at = d.at + ((16 - d.step % 16) % 16) * d.len; if (r.at - clock() < d.len * 4) r.at += 16 * d.len; }
+    else r.at = nextBar();
     sendTake();
   }
   setLayer('pads');
 }
+function nextBar() { const d = B.demo, at = d.at + ((16 - d.step % 16) % 16) * d.len; return at - clock() < d.len * 4 ? at + 16 * d.len : at; }
 function resetTrack(t) { const fx = B.engine.tracks[t.i].fx; for (const id in t.amount) if (t.amount[id] && fx) fx.set(id, 0); t.amount = {}; setTrackVol(t, 100); }
 function setTrackVol(t, v) { t.vol = Math.max(0, Math.min(120, v)); B.engine.smooth(B.engine.tracks[t.i].fader.gain, (t.vol / 100) ** 1.6); }
 function sendTake() {
@@ -204,8 +216,8 @@ function sendTake() {
 function takeHit(at) { const r = L.rec; r.hits.push(at); if (!r.sent) { r.at = at; sendTake(); } paintLoops(); }
 
 function finishTake() {
-  const e = B.engine, r = L.rec, now = clock(); if (!r) return; L.rec = null; L.cur = r.i;
-  if (!r.hits.some(h => h >= r.at - .1)) { if (r.sent) e.loop({do: 'undo', i: r.i}); if (r.steady && B.demo && B.demo.kind === 'click') stopDemo(); toast('没打东西，这一轨没动'); }
+  const e = B.engine, r = L.rec, now = clock(); if (!r) return; if (r.auto) { dropTake(); toast('这遍不要了，点轨道重来'); return; } L.rec = null; L.cur = r.i;
+  if (!r.hits.some(h => h >= r.at - .1)) { if (r.sent) e.loop({do: 'drop', i: r.i}); if (r.steady && B.demo && B.demo.kind === 'click') stopDemo(); toast('没打东西，这一轨没动'); }
   else {
     if (r.kind === 'dub') e.loop({do: 'play', i: r.i});
     else {
@@ -218,7 +230,11 @@ function finishTake() {
   }
   setLayer('tracks');
 }
-function dropTake() { const r = L.rec; if (!r) return; L.rec = null; if (r.sent) B.engine.loop({do: 'undo', i: r.i}); if (r.steady && B.demo && B.demo.kind === 'click') stopDemo(); setLayer('tracks'); }
+function sungTake() {
+  const r = L.rec; L.rec = null; L.cur = r.i; L.last = [r.i]; if (r.first && B.demo && B.demo.kind === 'click') stopDemo();
+  if (r.peak < .01 && !r.hits.length) toast('这一轨几乎没声音，去 MIC 页看看麦克风选对没有', true); setLayer('tracks');
+}
+function dropTake() { const r = L.rec; if (!r) return; L.rec = null; if (r.sent) B.engine.loop({do: 'drop', i: r.i}); if (r.steady && B.demo && B.demo.kind === 'click') stopDemo(); setLayer('tracks'); }
 
 function tapTrack(i) {
   if (L.rec) return finishTake(); const t = L.tracks[i]; L.cur = i;
@@ -249,13 +265,13 @@ function loopTurn(i, dir) {
   else if (i === 6) setTempo(Math.round(B.setup.bpm) + dir);
   else if (i === 7) { B.setup.vol = Math.max(0, Math.min(100, B.setup.vol + dir * 3)); const s = $('#beatVol'); if (s) s.value = B.setup.vol; setVolume(); saveBeats(); }
 }
-function loopWipe(i) { B.held[i].used = true; if (i < 5) clearTracks([i]); else if (i === 5) clearTracks([0, 1, 2, 3, 4]); }
-function leaveLoops() { if (L.rec) dropTake(); if (B.engine) { if (L.out) B.engine.n.tap.port.postMessage({do: 'untap'}); B.engine.loop({do: 'stop'}); } B.layer = 'pads'; }
+function loopWipe(i) { B.held[i].used = true; if (i === 7) toggleMic(); else if (i < 5) clearTracks([i]); else if (i === 5) clearTracks([0, 1, 2, 3, 4]); }
+function leaveLoops() { if (L.rec) dropTake(); micOff(); if (B.engine) { if (L.out) B.engine.n.tap.port.postMessage({do: 'untap'}); B.engine.loop({do: 'stop'}); } B.layer = 'pads'; }
 
 /* What each track is doing, in words and as a bar. */
 const TRACK_SAY = {empty: '空', play: '在播', dub: '在叠', stop: '停着', rec: '在录'};
 function trackSay(t) {
-  const r = L.rec; if (r && r.i === t.i) { if (!r.sent) return '等你打第一下'; const left = r.at - clock(); return left > 0 ? `数拍 ${Math.min(4, Math.ceil(left / (60 / B.setup.bpm)))}` : r.kind === 'dub' ? '在叠' : `在录 ${Math.floor(clock() - r.at)} 秒`; }
+  const r = L.rec; if (r && r.i === t.i) { if (!r.sent) return '等你打第一下'; const left = r.at - clock(); return left > 0 ? (r.steady ? `数拍 ${Math.min(4, Math.ceil(left / (60 / B.setup.bpm)))}` : `${Math.ceil(left / (60 / B.setup.bpm))} 拍后开始`) : r.auto ? `剩 ${Math.max(1, Math.ceil(r.end - clock()))} 秒` : r.kind === 'dub' ? '在叠' : `在录 ${Math.floor(clock() - r.at)} 秒`; }
   return TRACK_SAY[t.state];
 }
 function trackAt(t) { if (!t.len || t.state === 'empty' || t.state === 'stop') return 0; const f = clock() * B.engine.ctx.sampleRate - t.anchor; return ((f % t.len) + t.len) % t.len / t.len; }
@@ -266,11 +282,63 @@ function paintLoops() {
     const v = el.querySelector('.tn'); if (v) v.textContent = t.vol === 100 ? '' : t.vol; el.style.setProperty('--p', trackAt(t).toFixed(3));
   }
   const r = $('#beatPads [data-fn="6"] em'); if (r) r.textContent = B.demo ? (B.demo.kind === 'click' ? '节拍器开着' : '鼓点开着') : '关着';
-  const a = $('#beatPads [data-fn="7"] em'); if (a) a.textContent = L.tracks.some(t => t.state === 'play') ? '点一下全停' : '点一下全播';
+  const a = $('#beatPads [data-fn="7"] em'); if (a) a.textContent = `${L.tracks.some(t => t.state === 'play') ? '全停' : '全播'} · 麦${L.mic.on ? '开' : '关'}`;
   const u = $('#beatPads [data-fn="5"] em'); if (u) { const t = L.tracks[L.last[0]]; u.textContent = !t ? '还没有' : t.gone || t.layer && !t.layerOn ? '再点恢复' : `轨道 ${t.i + 1}`; }
+  const mb = $('#micBtn'); if (mb) { mb.dataset.state = L.mic.on ? 'on' : 'empty'; mb.querySelector('em').textContent = L.mic.busy ? '…' : L.mic.on ? '开' : '关'; mb.style.setProperty('--p', Math.min(1, L.mic.level * 1.3).toFixed(3)); }
+  const ml = $('#micLevel'); if (ml) { ml.style.setProperty('--p', Math.min(1, L.mic.level * 1.3).toFixed(3)); ml.dataset.hot = L.mic.level > .97 ? 1 : ''; }
   const o = $('#outLive'); if (o) o.textContent = L.out ? (L.out.frames ? '正在录这一圈…' : `停下并保存 · ${Math.max(0, Math.floor(clock() - L.out.t))} 秒`) : '录现场';
 }
-setInterval(() => { if (!B.on) return; const r = L.rec; if (r && r.sent && r.kind === 'rec' && clock() - r.at > TAKE_MAX - (L.master && !r.first ? L.master.len / B.engine.ctx.sampleRate : 0)) { toast('一轨最长一分钟，先收住了'); finishTake(); } paintLoops(); }, 60);
+setInterval(() => { if (!B.on) return; readLevel(); const r = L.rec; if (r && r.auto && clock() > r.end + .4) sungTake(); if (r && !r.auto && r.sent && r.kind === 'rec' && clock() - r.at > TAKE_MAX - (L.master && !r.first ? L.master.len / B.engine.ctx.sampleRate : 0)) { toast('一轨最长一分钟，先收住了'); finishTake(); } paintLoops(); }, 60);
+
+/* ---------- the microphone ---------- */
+const outDelay = () => Math.round(((B.engine.ctx.baseLatency || 0) + (B.engine.ctx.outputLatency || 0)) * 1000);
+const micDelay = () => B.setup.mic.delay === null ? B.engine.guessDelay() * 1000 : B.setup.mic.delay;
+function toggleMic() { return L.mic.on ? micOff() : micOn(); }
+function micOff() { if (!B.engine || !L.mic.on) return; if (L.rec && L.rec.auto) dropTake(); B.engine.closeMic(); L.mic.on = false; L.mic.level = 0; paintLoops(); if (B.tab === 'mic' && B.on) renderBeatsRight(); }
+async function micOn(name) {
+  const m = B.setup.mic, was = m.device; if (L.mic.busy) return; if (L.rec) dropTake(); L.mic.busy = true; paintLoops();
+  try {
+    let track = await B.engine.openMic(''); L.mic.list = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'audioinput' && !['default', 'communications'].includes(d.deviceId));
+    const pick = L.mic.list.find(d => d.label === (name || m.device)) || L.mic.list.find(d => /easyinput/i.test(d.label)); // names stay, ids do not
+    if (pick && track.getSettings().deviceId !== pick.deviceId) track = await B.engine.openMic(pick.deviceId);
+    if (!B.on) { B.engine.closeMic(); L.mic.busy = false; return; }
+    L.mic.name = track.label || '默认麦克风'; m.device = L.mic.name; if (was && was !== m.device) m.delay = null; L.mic.on = true; applyMic(); saveBeats();
+    track.onended = () => { micOff(); toast('麦克风断开了', true); };
+    toast(m.delay === null ? '麦克风开了。戴上耳机，先去 MIC 页对一下延迟' : Math.abs(outDelay() - m.out) > 25 ? '换过耳机或音箱？去 MIC 页重新对一下延迟' : '麦克风开了，记得戴耳机');
+  } catch (e) {
+    B.engine.closeMic(); L.mic.on = false;
+    toast({NotAllowedError: 'Windows 没让用麦克风。设置 → 隐私和安全性 → 麦克风，允许桌面应用', NotFoundError: '没找到麦克风。键盘要插 USB', NotReadableError: '麦克风打不开，可能被别的软件独占了'}[e.name] || '麦克风打不开', true);
+  }
+  L.mic.busy = false; paintLoops(); if (B.tab === 'mic' && B.on) renderBeatsRight();
+}
+function applyMic() { const e = B.engine, m = B.setup.mic; e.smooth(e.n.gain.gain, m.gain / 100); e.smooth(e.n.hear.gain, m.hear ? 1 : 0); e.gated = m.gate; e.gateOn(m.gate); }
+const levels = new Float32Array(2048);
+function readLevel() { if (!L.mic.on) return; B.engine.n.meter.getFloatTimeDomainData(levels); let p = 0; for (const v of levels) p = Math.max(p, Math.abs(v)); L.mic.level = Math.max(p, L.mic.level * .85); const r = L.rec; if (r && r.auto && clock() > r.at) r.peak = Math.max(r.peak, p); }
+async function measureMic() {
+  if (!L.mic.on || L.mic.busy) return; if (L.rec) dropTake(); stopDemo(); B.engine.loop({do: 'stop'}); L.mic.busy = true; const b = $('#micMeasure'); if (b) b.textContent = '在听…'; let s = null;
+  try { s = await B.engine.measure(); } catch (e) { /* reported below */ }
+  L.mic.busy = false; if (s === null) toast('没听清。把耳机贴近麦克风，声音开大一点，再试一次', true);
+  else { B.setup.mic.delay = Math.round(s * 1000); B.setup.mic.out = outDelay(); saveBeats(); toast(`对好了，${B.setup.mic.delay} 毫秒`); }
+  if (B.tab === 'mic' && B.on) renderBeatsRight();
+}
+function renderMic() {
+  const m = B.setup.mic, on = L.mic.on, seg = (name, items, cur) => `<span class="mini">${items.map(([v, t]) => `<button class="${v === cur ? 'on' : ''}" data-${name}="${v}">${t}</button>`).join('')}</span>`;
+  fill('#playR', `<div class="cat">嘴、说唱、拍桌子都行</div><div class="row"><button class="btn ${on ? '' : 'acid'}" id="micGo">${on ? '关掉麦克风' : '打开麦克风'}</button>${on ? `<select class="inp" id="micPick" style="max-width:230px">${L.mic.list.map(d => `<option ${d.label === L.mic.name ? 'selected' : ''}>${esc(d.label)}</option>`).join('')}</select>` : ''}</div>
+    <div id="micLevel"></div><p class="tip" style="text-align:left;margin:6px 0 14px">${on ? '一定要戴耳机，不然喇叭里的伴奏会一起录进去。录的时候八个键照样能打，两样录在同一轨。' : '打开以后，点哪条轨就录哪条。键盘的麦克风要插 USB。'}</p>
+    <div class="cat">1. 先对延迟，换耳机或麦克风以后重来</div><div class="row"><button class="btn sm" id="micMeasure" ${on ? '' : 'disabled'}>对一下</button><input type="range" id="micDelay" min="0" max="600" value="${Math.round(micDelay())}"> <em id="micDelayV"></em></div>
+    <p class="tip" style="text-align:left;margin:6px 0 14px">把耳机贴近麦克风，点「对一下」，会响五声。对不上再自己拖：听着慢就调大，听着快就调小。</p>
+    <div class="cat">2. 一次录几小节</div>${seg('bars', [1, 2, 4, 8].map(v => [v, v]), m.bars)}
+    <p class="tip" style="text-align:left;margin:6px 0 14px">数完拍开始，录满自动接上循环，不用按键。录砸了按一下旋钮作废。已经有轨道时，至少录满一圈。</p>
+    <div class="padopts" style="grid-template-columns:76px 1fr"><label>录音音量</label><span><input type="range" id="micGain" min="0" max="400" step="5" value="${m.gain}"> <em id="micGainV">${m.gain}%</em></span>
+      <label>安静时</label>${seg('gate', [['1', '自动静音'], ['', '照样录']], m.gate ? '1' : '')}<label>耳机里</label>${seg('hear', [['', '不放自己的声音'], ['1', '放']], m.hear ? '1' : '')}</div>`);
+  const say = () => { $('#micDelayV').textContent = m.delay === null ? `约 ${Math.round(micDelay())} 毫秒（估的）` : `${m.delay} 毫秒`; }; say();
+  $('#playR').onclick = e => {
+    const d = e.target.dataset; if (e.target.id === 'micGo') toggleMic(); else if (e.target.id === 'micMeasure') measureMic();
+    else if (d.bars) { m.bars = +d.bars; saveBeats(); renderMic(); } else if (d.gate !== undefined) { m.gate = !!d.gate; applyMic(); saveBeats(); renderMic(); } else if (d.hear !== undefined) { m.hear = !!d.hear; applyMic(); saveBeats(); renderMic(); }
+  };
+  $('#micDelay').oninput = e => { m.delay = +e.target.value; m.out = outDelay(); say(); saveBeats(); }; $('#micGain').oninput = e => { m.gain = +e.target.value; $('#micGainV').textContent = m.gain + '%'; applyMic(); saveBeats(); };
+  for (const s of ['#micDelay', '#micGain']) $(s).onchange = e => e.target.blur(); if ($('#micPick')) $('#micPick').onchange = e => { const name = e.target.value; micOff(); micOn(name); }; paintLoops();
+}
 
 /* ---------- to a WAV file ---------- */
 async function startOut(round) {
@@ -301,13 +369,13 @@ function renderBeats() {
   const s = B.setup;
   fill('#playL', `<div class="sp" data-splat="#FF7EB6|14|82|80|120"></div><h2 data-drip="#D8FF3E|3|20">BEATS<span class="cn">${esc(kitName())}</span></h2>
     <div id="beatPads"></div>
-    <div id="loopStrip"><span class="mini" id="layerSeg"><button data-layer="pads">鼓垫</button><button data-layer="tracks">五轨</button></span>${L.tracks.map(t => `<button class="lt" data-track="${t.i}" title="轨道 ${t.i + 1}"><b>${t.i + 1}</b><em></em></button>`).join('')}</div>
+    <div id="loopStrip"><span class="mini" id="layerSeg"><button data-layer="pads">鼓垫</button><button data-layer="tracks">五轨</button></span>${L.tracks.map(t => `<button class="lt" data-track="${t.i}" title="轨道 ${t.i + 1}"><b>${t.i + 1}</b><em></em></button>`).join('')}<button class="lt" id="micBtn" title="麦克风"><b>麦</b><em></em></button></div>
     <div id="beatSteps">${'<i></i>'.repeat(16)}</div>
     <div class="row"><button class="btn acid sm" id="beatDemo"></button><label>速度 <input class="inp" id="beatBpm" type="number" min="50" max="200" value="${Math.round(s.bpm)}"></label><button class="btn sm lite" id="beatTap">跟着点</button>
       <label>音量 <input type="range" id="beatVol" min="0" max="100" value="${s.vol}"></label></div>
     <p id="beatStatus"></p>`);
   renderGrid(); const pads = $('#beatPads');
-  $('#loopStrip').onclick = e => { const b = e.target.closest('[data-layer],[data-track]'); if (!b) return; if (b.dataset.layer) { if (L.rec) dropTake(); setLayer(b.dataset.layer); } else tapTrack(+b.dataset.track); };
+  $('#loopStrip').onclick = e => { const b = e.target.closest('[data-layer],[data-track],#micBtn'); if (!b) return; if (b.id) toggleMic(); else if (b.dataset.layer) { if (L.rec) dropTake(); setLayer(b.dataset.layer); } else tapTrack(+b.dataset.track); };
   pads.onpointerdown = e => { const b = e.target.closest('[data-pad]'); if (!b) return; e.preventDefault(); const i = +b.dataset.pad; padDown(i, 'mouse'); const up = () => { padUp(i); removeEventListener('pointerup', up); removeEventListener('pointercancel', up); }; addEventListener('pointerup', up); addEventListener('pointercancel', up); };
   $('#beatDemo').onclick = toggleDemo;
   const bpm = v => setTempo(Math.round(v));
@@ -325,7 +393,7 @@ function renderGrid() {
 function paintStatus() {
   const el = $('#beatStatus'); if (!el) return; const p = B.play;
   const kb = p.keys === 'all' ? '键盘接上了：八个键打，旋钮调效果，按一下换效果。' : p.keys === 'pads' ? '键盘的八个键能打。旋钮要新固件才能直接用；现在把鼠标放在这个窗口上转它也行。' : esc(p.note || (B.busy ? '正在给键盘换键位…' : '插上 USB，键盘就能打。'));
-  const how = L.rec ? '打吧。打完<b>按一下旋钮</b>收住。' : B.layer === 'tracks' ? '点一条轨就开始录，八个键自动变回鼓垫。按住半秒松手是停，按住再转是音量，按住再按旋钮是清空。' : '双击旋钮换到五轨。';
+  const how = L.rec && L.rec.auto ? '数完拍就开始，录满自己接上。不满意<b>按一下旋钮</b>作废。' : L.rec ? '打吧。打完<b>按一下旋钮</b>收住。' : B.layer === 'tracks' ? '点一条轨就开始录，八个键自动变回鼓垫。按住半秒松手是停，按住再转是音量，按住再按旋钮是清空。按住 8 再按旋钮，开关麦克风。' : '双击旋钮换到五轨。';
   el.innerHTML = `${how}<br>${kb} 电脑键盘也能玩：1234 QWER、← →、空格就是旋钮。<br><span id="beatLate"></span>`; paintLatency();
 }
 function paintLatency() {
@@ -335,7 +403,7 @@ function paintLatency() {
 
 function renderBeatsRight() {
   $$('#playTabs button').forEach(b => b.classList.toggle('on', b.dataset.b === B.tab));
-  if (B.cut) return; ({pads: renderKnob, sounds: renderSoundLib, fx: renderFxLib, loop: renderMixer})[B.tab]();
+  if (B.cut) return; ({pads: renderKnob, sounds: renderSoundLib, fx: renderFxLib, loop: renderMixer, mic: renderMic})[B.tab]();
 }
 function renderKnob() {
   fill('#playR', `<div class="fxtag" id="fxTag"></div><div id="fxAbout"></div>
