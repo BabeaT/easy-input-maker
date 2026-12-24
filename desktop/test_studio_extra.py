@@ -148,7 +148,7 @@ class Extra(unittest.TestCase):
         s = self.studio = self.make()
         tape = s.history.begin(app="文档")
         tape.write(b"\1\0" * 32000)
-        tape.file.flush()  # and then the program dies
+        tape.file.close()  # and then the program dies
         s.history.recovered = s.history.recover()
         s.start()
         self.assertTrue(wait(lambda: any(k == "toast" for k, _ in self.rec.events)))

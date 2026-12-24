@@ -36,6 +36,16 @@ def wav_header(data_bytes):
                        RATE, RATE * 2, 2, 16, b"data", data_bytes)
 
 
+def remove(path):
+    """Windows refuses to delete a file that is playing or being scanned. It
+    is then an orphan, and purge_audio() removes it later."""
+    try:
+        path.unlink(missing_ok=True)
+        return True
+    except OSError:
+        return False
+
+
 class Recording:
     """A dictation that is being written to disk while the user talks."""
 
@@ -146,8 +156,11 @@ class History:
                 self.delete(r["id"])
                 continue
             if size > 0:
-                with open(path, "r+b") as f:
-                    f.write(wav_header(size))
+                try:
+                    with open(path, "r+b") as f:
+                        f.write(wav_header(size))
+                except OSError:
+                    continue  # locked right now: try again at the next start
             self.finish(r["id"], duration=max(0, size) / 2 / RATE, raw=r["raw"], text=r["raw"], status="recovered")
             saved.append(r["id"])
         return saved
@@ -228,7 +241,7 @@ class History:
             self.db.execute("DELETE FROM entries WHERE id=?", (entry_id,))
             self.db.commit()
         if path:
-            path.unlink(missing_ok=True)
+            remove(path)
 
     def purge_audio(self, now=None):
         """Delete audio older than the retention window. Returns count removed."""
@@ -237,14 +250,14 @@ class History:
             rows = self.db.execute("SELECT id, audio FROM entries WHERE audio IS NOT NULL AND status<>'recording' AND ts < ?",
                                    (cutoff,)).fetchall()
             for r in rows:
-                (self.audio_dir / r["audio"]).unlink(missing_ok=True)
+                remove(self.audio_dir / r["audio"])
             self.db.execute("UPDATE entries SET audio=NULL WHERE audio IS NOT NULL AND status<>'recording' AND ts < ?", (cutoff,))
             self.db.commit()
         known = {r["audio"] for r in rows}
         # Orphans (e.g. crash between file write and commit) older than the window.
         for f in self.audio_dir.glob("*.wav"):
             if f.name not in known and f.stat().st_mtime < cutoff:
-                f.unlink(missing_ok=True)
+                remove(f)
         return len(rows)
 
     def stats(self, today=None):

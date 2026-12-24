@@ -12,7 +12,7 @@ jobs:
   firmware-tests:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: cmake -S host_test -B build-host -DCMAKE_BUILD_TYPE=Debug
       - run: cmake --build build-host -j 4
       - run: ctest --test-dir build-host --output-on-failure -j 4
@@ -21,7 +21,7 @@ jobs:
     runs-on: ubuntu-latest
     container: espressif/idf:v5.5.5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Build (no flashing, no upload)
         shell: bash
         run: |
@@ -29,6 +29,7 @@ jobs:
           . "$IDF_PATH/export.sh"
           idf.py build
           idf.py size
+          echo "::notice::application image $(stat -c %s build/$(python -c 'import json;print(json.load(open("build/project_description.json"))["app_bin"])')) bytes"
 
   desktop-logic:
     runs-on: ubuntu-latest
@@ -36,8 +37,8 @@ jobs:
       run:
         working-directory: desktop
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
       - run: pip install numpy==2.5.5 bleak==3.1.0 pypinyin==0.56.0
@@ -54,20 +55,30 @@ jobs:
     env:
       PYTHONUTF8: "1"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
           cache: pip
           cache-dependency-path: desktop/requirements.txt
       - run: pip install -r requirements.txt
+      # Two tests compare the Python protocol code with the firmware's C++.
+      - shell: bash
+        run: |
+          mkdir -p .venv
+          g++ -std=c++17 -static -I../components/keyboard/include voice_probe.cpp -o .venv/voice_probe.exe
+          g++ -std=c++17 -static -I../components/keyboard/include protocol_probe.cpp \
+            ../components/keyboard/src/config_receiver.cpp ../components/keyboard/src/config_payload.cpp \
+            ../components/keyboard/src/keymap.cpp -o .venv/protocol_probe.exe
       # test_client needs the speech models and is run on the user's computer.
       - shell: bash
         run: >
-          set -o pipefail; python -X faulthandler -m unittest test_windows test_segmenter test_marks test_machine
+          set -o pipefail; python -X faulthandler -m unittest -v test_windows test_segmenter test_marks test_machine
           test_padmap test_flows test_history test_services test_studio_extra test_ble_link test_wireless
           test_integration 2>&1 | tee "$RUNNER_TEMP/tests.txt"
       # Readable without signing in, unlike the log.
+      - shell: bash
+        run: grep -E "skipped|^Ran " "$RUNNER_TEMP/tests.txt" | sed "s/^/::notice::/" || true
       - if: failure()
         shell: python
         run: |

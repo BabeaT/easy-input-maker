@@ -88,7 +88,9 @@ class RecordingTests(unittest.TestCase):
             rec.write(self.PCM * 3)
             rec.checkpoint("前两句")
             rec.file.flush()
-            h.close()  # the process dies here: no finish(), WAV header still says 0 bytes
+            # The process dies here: no finish(), WAV header still says 0 bytes.
+            rec.file.close(); empty.file.close()
+            h.close()
             again = History(d)
             self.assertEqual(again.recovered, [rec.id])
             e = again.get(rec.id)
@@ -98,7 +100,22 @@ class RecordingTests(unittest.TestCase):
             again.recovered_text(rec.id, "全部内容")
             self.assertEqual(again.get(rec.id)["text"], "全部内容")
             again.close()
-            rec.file.close(); empty.file.close()
+
+    def test_a_file_in_use_does_not_stop_the_program(self):
+        from pathlib import Path
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as d:
+            h = History(d)
+            rec = h.begin()
+            rec.file.close()
+            h.close()
+            with patch.object(Path, "unlink", side_effect=PermissionError):
+                h = History(d)
+                self.assertIsNone(h.get(rec.id))
+                h.purge_audio(now=time.time() + 1e6)
+            h.purge_audio(now=time.time() + 1e6)  # free again: the orphan goes
+            self.assertFalse(rec.path.exists())
+            h.close()
 
 
 class ExportTests(unittest.TestCase):
