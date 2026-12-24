@@ -22,6 +22,8 @@ Windows 本地 AI 语音输入法、八键配置、USB／BLE 麦克风与会议�
 - 记录：文字长期保存在本机 SQLite；录音边录边写盘，保留 24 小时后自动删除；意外退出后下次启动会找回。可按天导出 Markdown / Word。
 - 会议：会议转发与听写共用一路采集；听写期间会议端自动送静音（可关），F17 / PAD 8 切换会议静音。会议有单独的降噪和增益设置，开会时不播放提示音。
 - 状态：键盘灯显示录音、改稿、完成、出错；顶栏和托盘显示键盘电量，低于 15% 提醒一次。
+- 休眠：PADS 里选多久没用就休眠（5、15、30 分钟，1、2 小时，不休眠），随 SYNC 写入，需要新固件。
+- 键盘的声音：PADS 的「声音」里给开机、八个键和旋钮选 MP3 / WAV / OGG / FLAC，剪一段（开机最多 8 秒，其余 2 秒），经 USB 写入（sound_kit.py）。每次写入替换整套；键盘里的声音读不出来，所选片段留在本机 `Sounds/Keyboard`。开机声不需要新固件，按键和旋钮的声音需要。
 - 日志：`%LOCALAPPDATA%\BabeaVoice\logs\studio.log`，只记录代码位置，不记录用户文本。
 
 安装：在 `setup.ps1`、`setup-models.ps1` 之后运行 `setup-fonts.ps1` 下载界面字体（OFL / Apache 2.0，不入库）。测试步骤见 `docs/studio/03-第二轮回家测试清单.md`。旧版 Tkinter 界面仍可用 `.venv/Scripts/python.exe client.py` 启动。
@@ -29,7 +31,7 @@ Windows 本地 AI 语音输入法、八键配置、USB／BLE 麦克风与会议�
 纯逻辑测试可在任意系统运行：
 
 ```powershell
-& .venv/Scripts/python.exe -m unittest test_segmenter test_marks test_machine test_flows test_history test_padmap test_services test_studio_extra test_ble_link
+& .venv/Scripts/python.exe -m unittest test_segmenter test_marks test_machine test_flows test_history test_padmap test_services test_studio_extra test_ble_link test_sound_kit
 ```
 
 ## 新电脑安装
@@ -65,6 +67,8 @@ g++ -std=c++17 -I../components/keyboard/include voice_probe.cpp -o .venv/voice_p
 g++ -std=c++17 -I../components/keyboard/include protocol_probe.cpp ../components/keyboard/src/config_receiver.cpp ../components/keyboard/src/config_payload.cpp ../components/keyboard/src/keymap.cpp -o .venv/protocol_probe.exe
 & .venv/Scripts/python.exe -m unittest test_client test_integration test_wireless
 ```
+
+`build-sound-probe.sh`（在 Git Bash 里运行）把固件的声音存储代码编译成一个模拟键盘，`test_sound_kit` 用它检查写入、丢包、拔线和取消。没有编译时这部分测试会跳过。
 
 长时间收音用 `soak_test.py` 检查，只输出计数。`test_windows` 检查 Windows 接口，不需要麦克风和键盘。
 
