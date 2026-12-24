@@ -8,6 +8,9 @@ import base64
 import json
 import os
 import secrets
+import struct
+import threading
+from datetime import datetime
 from pathlib import Path
 
 RATE = 48000
@@ -41,6 +44,56 @@ def _load(path):
         return data if isinstance(data, dict) else {}
     except (OSError, ValueError):
         return {}
+
+
+class WavOut:
+    """A 16-bit stereo file written while it is being played. The header is
+    kept correct, so the file is usable even if the program stops half way."""
+    MAX_BYTES = 48000 * 4 * 60 * 30
+
+    def __init__(self, folder, rate):
+        if rate not in range(8000, 192001):
+            raise BeatsError("采样率不对，没法存 WAV")
+        folder = Path(folder)
+        folder.mkdir(parents=True, exist_ok=True)
+        name, n = f"Beats {datetime.now():%Y-%m-%d %H%M%S}", 1
+        while True:
+            self.path = folder / (name + (f" ({n})" if n > 1 else "") + ".wav")
+            try:
+                self.file = self.path.open("xb")
+                break
+            except FileExistsError:
+                n += 1
+        self.id, self.rate, self.size = secrets.token_hex(6), rate, 0
+        self.lock = threading.Lock()
+        self._header()
+
+    def _header(self):
+        self.file.seek(0)
+        self.file.write(struct.pack("<4sI4s4sIHHIIHH4sI", b"RIFF", 36 + self.size, b"WAVE", b"fmt ", 16, 1, 2,
+                                    self.rate, self.rate * 4, 4, 16, b"data", self.size))
+        self.file.seek(0, os.SEEK_END)
+
+    def add(self, pcm):
+        try:
+            raw = base64.b64decode(pcm, validate=True)
+        except (ValueError, TypeError):
+            raise BeatsError("声音数据不完整") from None
+        with self.lock:
+            if len(raw) % 4 or self.size + len(raw) > self.MAX_BYTES:
+                raise BeatsError("录满半小时了，先停下保存")
+            self.file.write(raw)
+            self.size += len(raw)
+            self._header()
+
+    def close(self):
+        """The path, or None when nothing was recorded."""
+        with self.lock:
+            self.file.close()
+            if self.size:
+                return self.path
+            self.path.unlink(missing_ok=True)
+            return None
 
 
 class Store:

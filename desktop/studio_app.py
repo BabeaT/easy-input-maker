@@ -43,7 +43,7 @@ import voice_core as core  # noqa: E402
 from capsule import Capsule  # noqa: E402
 from machine import VOICE_ACTIONS, DictationMachine  # noqa: E402
 
-VERSION = "2.3.0"
+VERSION = "2.4.0"
 FREE_WEB_MS = 60_000  # the closed book gives its web engine memory back after this
 APP_KEY = "BabeaT-Studio-2"
 FONTS = HERE / "ui" / "fonts"
@@ -600,6 +600,10 @@ class StudioApp:
             return dict(id=s.beats.add(args[0], args[1]), samples=s.beats.samples)
         if method == "beatRead":
             return s.beats.read(args[0])
+        if method == "beatOut":
+            return s.beat_out_start(int(args[0]))
+        if method == "beatOutAdd":
+            return s.beat_out_add(args[0], args[1], bool(args[2]))
         if method == "beatRemove":
             s.beats.remove(args[0])
             return s.beats.samples

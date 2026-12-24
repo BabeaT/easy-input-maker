@@ -3,6 +3,7 @@ import base64
 import json
 import tempfile
 import unittest
+import wave
 from pathlib import Path
 
 import beats
@@ -64,6 +65,49 @@ class StoreTests(unittest.TestCase):
     def test_hitting_a_pad_never_opens_the_microphone(self):
         for key in [*beats.PADS.values(), beats.KNOB["press"]]:
             self.assertNotIn(key["hotkey"], ("F13", "F14", "F15"))  # is_voice_trigger in keymap.cpp
+
+
+class WavTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.deps = FakeDeps()
+        self.deps.docs = Path(self.dir.name) / "docs"
+        self.studio = services.Studio(Recorder(), self.deps, data_dir=Path(self.dir.name) / "data")
+        self.addCleanup(self.studio.history.close)
+
+    def files(self):
+        return sorted((self.deps.docs / "BabeaT").glob("*.wav"))
+
+    def test_recorded_in_pieces(self):
+        key = self.studio.beat_out_start(44100)
+        part = base64.b64encode(b"\1\0\2\0" * 1000).decode()
+        self.studio.beat_out_add(key, part, False)
+        with wave.open(str(self.files()[0])) as f:  # already playable
+            self.assertEqual(f.getnframes(), 1000)
+        name = self.studio.beat_out_add(key, part, True)["name"]
+        self.assertEqual(self.deps.revealed.name, name)
+        with wave.open(str(self.deps.revealed)) as f:
+            self.assertEqual((f.getnchannels(), f.getsampwidth(), f.getframerate(), f.getnframes()), (2, 2, 44100, 2000))
+            self.assertEqual(f.readframes(1), b"\1\0\2\0")
+        with self.assertRaises(services.StudioError):
+            self.studio.beat_out_add(key, part, False)
+
+    def test_abandoned_empty_and_bad(self):
+        first = self.studio.beat_out_start(48000)
+        self.studio.beat_out_add(first, base64.b64encode(b"\0" * 400).decode(), False)
+        second = self.studio.beat_out_start(48000)  # same second: must not replace the first
+        self.assertEqual(len(self.files()), 2)
+        with self.assertRaises(services.StudioError):
+            self.studio.beat_out_add(first, "", False)
+        with self.assertRaises(services.StudioError):
+            self.studio.beat_out_add(second, "", True)
+        self.assertEqual(len(self.files()), 1)
+        third = self.studio.beat_out_start(48000)
+        with self.assertRaises(services.StudioError):
+            self.studio.beat_out_add(third, "***", False)
+        with self.assertRaises(ValueError):
+            self.studio.beat_out_start(1)
 
 
 class Keyboard(FakeDeps):

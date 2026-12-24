@@ -218,6 +218,7 @@ class Studio:
         self.kit_job = None             # {done, total} while sounds are being written
         self.kit_cancel = threading.Event()
         self.beats = beats.Store(Path(data_dir or core.DATA) / "Beats")
+        self.beat_out = None            # the WAV being recorded in play mode
         # keys: "off", "pads" (knob needs newer firmware), "all"; note: why the keyboard did not switch
         self.play = dict(on=False, keys="off", note="")
         self.play_lock = threading.Lock()
@@ -258,6 +259,8 @@ class Studio:
         self.kit_cancel.set()
         if self.play["on"]:
             self.set_play(False)
+        if self.beat_out:
+            self.beat_out.close()
         self.meeting.stop()
         if self.session:
             self.cancel()
@@ -1060,6 +1063,35 @@ class Studio:
         self._play_keys()
         self.emit("play", self.play_state())
         return self.play_state()
+
+    def beat_out_start(self, rate):
+        if self.beat_out:  # the page that was recording is gone
+            self.beat_out.close()
+        try:
+            self.beat_out = beats.WavOut(self.deps.documents() / "BabeaT", rate)
+        except OSError:
+            self.beat_out = None
+            raise StudioError("文档文件夹写不进去，没法存 WAV") from None
+        return self.beat_out.id
+
+    def beat_out_add(self, key, pcm, last):
+        out = self.beat_out
+        if not out or out.id != key:
+            raise StudioError("这次录音已经结束了")
+        try:
+            out.add(pcm)
+        except (OSError, ValueError) as exc:
+            self.beat_out = None
+            out.close()
+            raise StudioError(str(exc) if isinstance(exc, beats.BeatsError) else "硬盘写不进去，前面的已经存好") from None
+        if not last:
+            return True
+        self.beat_out = None
+        path = out.close()
+        if not path:
+            raise StudioError("没录到声音")
+        self.deps.reveal(path)
+        return {"name": path.name}
 
     def _play_keys(self):
         """Bring the keyboard's key map in line with the mode."""

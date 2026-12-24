@@ -80,7 +80,7 @@
 
   const soundState = () => Object.assign({used: 42435, max: 524288, problem: null, keys: Object.keys(S2.snd.slots).some(k => k !== 'boot'), written: false, pending: true, job: null}, S2.snd);
   const API = {
-    boot: () => ({version: '2.3.0 · 浏览器预览', terminals: ['windowsterminal.exe'], nav: location.hash.slice(1) || null, engine: {state: 'ready', msg: ''},
+    boot: () => ({version: '2.4.0 · 浏览器预览', terminals: ['windowsterminal.exe'], nav: location.hash.slice(1) || null, engine: {state: 'ready', msg: ''},
       settings: S2.settings, flows: FLOWS, edit_prompt: '按照我的口头指令修改下面这段文字。只返回修改后的完整文字，不要解释。\n指令：{{voice}}\n文字：\n{{selection}}',
       meeting: S2.meeting, keyboard: S2.kb, today: today(),
       devices: {mics: ['EasyInput AI Microphone', '麦克风阵列 (Realtek)', 'BabeaT Studio · 蓝牙键盘麦克风'], cables: ['CABLE Input (VB-Audio Virtual Cable)']},
@@ -128,6 +128,7 @@
     playMode: ([on]) => ({on, keys: 'off', note: on ? '浏览器预览：用电脑键盘打' : '', waiting: false}),
     beats: () => ({setup: S2.beats || null, samples: {}}),
     beatsSave: ([setup]) => { S2.beats = setup; return true; },
+    beatOut: () => { throw new Error('预览模式不存文件'); },
     beatAdd: () => { throw new Error('预览模式不存文件'); },
     reloadEngine: () => ({state: 'ready', msg: ''}),
     pasteEntry: () => { throw new Error('预览模式不能贴到别的窗口'); },
