@@ -13,6 +13,7 @@ For project-owned material, the copyright and licensing entity is 深圳物启�
 | `espressif/esp_tinyusb` | Managed build dependency | 1.7.6~2 | Apache-2.0 | Keep the dependency locked and include Apache-2.0 notices when redistribution requires them |
 | `espressif/tinyusb` | Managed transitive dependency | 0.21.0~1 | MIT | Preserve the TinyUSB copyright and MIT permission notice |
 | `espressif/esp_audio_codec` | Optional managed dependency for the Ogg/Opus diagnostic build | 2.5.0 | Espressif Modified MIT License (`LicenseRef-Espressif-Modified-MIT`) | Use only with Espressif Systems products and preserve its copyright and license notice |
+| `pypinyin` | Optional desktop dependency installed by `desktop/setup.ps1`; bundled only in packaged builds | 0.56.0 | MIT | Keep its license file in the packaged `licenses` folder |
 
 ## README visual asset inventory
 
