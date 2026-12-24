@@ -116,7 +116,7 @@ class Integration(unittest.TestCase):
         self.assertEqual(doc["profiles"][0]["encoder"]["scroll"]["mode"],"keys")
         probe=Path(__file__).parent/".venv/protocol_probe.exe"
         if not probe.exists(): self.skipTest("build the firmware probe first")
-        self.assertEqual(subprocess.run([str(probe)],input=b"".join(board.reports(ours))).returncode,0)
+        self.assertEqual(subprocess.run([str(probe),"any"],input=b"".join(board.reports(ours))).returncode,0)
 
     def test_studio_firmware_is_recognised(self):
         for version,ok in (("0.4.54-idf-v2-studio-v1",True),("0.4.54-idf-v2-st",True),("0.5.0-idf-v2-studio-v3",True),

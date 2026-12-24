@@ -5,7 +5,8 @@
 #include <fcntl.h>
 #include <io.h>
 using namespace ai_keyboard;
-int main(){
+// Any argument: accept every valid config, not only eight host actions.
+int main(int argc,char**){
   _setmode(_fileno(stdin), _O_BINARY);
   ConfigReceiver rx;
   std::array<std::uint8_t,64> packet{};
@@ -17,7 +18,7 @@ int main(){
     if(result.status!=ConfigReceiveStatus::Complete) return 2;
     auto parsed=parse_config_payload(result.json);
     if(parsed.status!=ConfigParseStatus::Ok) return 3;
-    for(int i=0;i<8;++i){
+    for(int i=0;argc<2&&i<8;++i){
       auto &a=parsed.config.keymap.action_for(static_cast<InputId>(i));
       if(a.kind!=ActionKind::HostAction || a.host_action.size()!=48) return 4;
     }

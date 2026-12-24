@@ -59,6 +59,11 @@ class StoreTests(unittest.TestCase):
     def test_key_codes_match_the_map(self):
         sent = [v["hotkey"] for v in beats.PADS.values()] + [beats.KNOB[k]["hotkey"] for k in ("left", "right", "press")]
         self.assertEqual([padmap.TRIGGER_KEYS[k] for k in sent], list(beats.KEYS))
+        self.assertEqual(len(set(sent)), 11)
+
+    def test_hitting_a_pad_never_opens_the_microphone(self):
+        for key in [*beats.PADS.values(), beats.KNOB["press"]]:
+            self.assertNotIn(key["hotkey"], ("F13", "F14", "F15"))  # is_voice_trigger in keymap.cpp
 
 
 class Keyboard(FakeDeps):

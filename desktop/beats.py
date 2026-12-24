@@ -13,10 +13,12 @@ from pathlib import Path
 RATE = 48000
 MAX_SECONDS = 30
 MAX_SAMPLES = 64
-# One function key per control, all distinct from what programs use.
-PADS = {i: {"hotkey": f"F{13 + i}"} for i in range(8)}
-KNOB = dict(left={"hotkey": "F21"}, right={"hotkey": "F22"}, press={"hotkey": "F23"}, mode="keys")
-KEYS = {0x7C + i: f"pad{i}" for i in range(8)} | {0x84: "fx_down", 0x85: "fx_up", 0x86: "fx_next"}
+# One function key per control, all distinct from what programs use. Without USB
+# the firmware opens the microphone on a *key* sending F13-F15, so no pad may
+# use those; turning the knob does not do that.
+PADS = {i: {"hotkey": f"F{16 + i}"} for i in range(8)}
+KNOB = dict(left={"hotkey": "F13"}, right={"hotkey": "F14"}, press={"hotkey": "F24"}, mode="keys")
+KEYS = {0x7F + i: f"pad{i}" for i in range(8)} | {0x7C: "fx_down", 0x7D: "fx_up", 0x87: "fx_next"}
 
 
 class BeatsError(ValueError):
