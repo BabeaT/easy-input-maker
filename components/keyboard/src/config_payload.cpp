@@ -435,6 +435,9 @@ std::optional<EncoderRotationMode> parse_rotation_mode(const std::string& mode) 
   if (mode == "cursor") {
     return EncoderRotationMode::Cursor;
   }
+  if (mode == "keys") {
+    return EncoderRotationMode::Keys;
+  }
   return std::nullopt;
 }
 

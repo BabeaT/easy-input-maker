@@ -1,5 +1,6 @@
 #include "platform/ble_hid.h"
 #include "platform/ble_voice.h"
+#include "keyboard/voice_backlog.h"
 #include "keyboard/voice_frame.h"
 
 #include <algorithm>
@@ -13,6 +14,7 @@
 #include <vector>
 
 #include "esp_bt.h"
+#include "esp_heap_caps.h"
 #include "easy_input_esp_hid_owner.h"
 #include "esp_log.h"
 #include "esp_mac.h"
@@ -592,23 +594,40 @@ const ble_gatt_chr_def kConfigCharacteristics[] = {
     {},
 };
 
-// Only the NimBLE host task touches the owner, subscription and wire token.
-// The I2S task can enqueue at most one 20 ms pair, never a backlog.
+// The NimBLE host task owns the subscription table and the wire token. The
+// microphone task produces packets and the input task arms a pre-roll, so the
+// backlog itself is always accessed inside voice_mux.
 std::uint16_t voice_handle, command_handle;
 bool subscribed[CONFIG_BT_NIMBLE_MAX_CONNECTIONS]{};
 std::uint16_t subscribers[CONFIG_BT_NIMBLE_MAX_CONNECTIONS]{};
+std::atomic<bool> voice_subscriber_present{false};
 ai_keyboard::BleOwnerToken voice_owner;
-std::uint32_t token, serial;
-std::atomic<std::uint32_t> active_epoch{0}, renewed_ms{0};
-std::atomic<bool> pending{false};
 ble_npl_event voice_event{};
-std::uint32_t queued_epoch;
-babea::Packet packets[2];
+std::atomic<bool> voice_event_pending{false};
+portMUX_TYPE voice_mux = portMUX_INITIALIZER_UNLOCKED;
+ai_keyboard::VoiceBacklog voice_backlog;
+// 6 s of 10 ms packets: the longest pre-roll plus several seconds of radio
+// congestion.
+constexpr std::size_t kVoiceBacklogPackets = 600;
+// Audio must never take the last host buffers: the reply to the desktop's
+// heartbeat, HID reports and pairing traffic need them.
+constexpr int kVoiceReservedMbufs = 4;
+constexpr int kVoicePacketsPerPump = 8;
+
+std::uint32_t voice_now_ms() {
+  return static_cast<std::uint32_t>(esp_timer_get_time() / 1000);
+}
 
 void cancel_voice(std::uint16_t conn) {
-  if (voice_owner.conn_handle == conn) active_epoch.store(0);
-  for (int i=0; i<CONFIG_BT_NIMBLE_MAX_CONNECTIONS; ++i)
+  bool present = false;
+  for (int i=0; i<CONFIG_BT_NIMBLE_MAX_CONNECTIONS; ++i) {
     if (subscribers[i] == conn) subscribed[i] = false;
+    present |= subscribed[i];
+  }
+  voice_subscriber_present.store(present);
+  portENTER_CRITICAL(&voice_mux);
+  if (voice_owner.conn_handle == conn || !present) voice_backlog.cancel();
+  portEXIT_CRITICAL(&voice_mux);
 }
 
 bool secure_owner(std::uint16_t conn) {
@@ -618,20 +637,39 @@ bool secure_owner(std::uint16_t conn) {
 }
 
 void transmit_voice(ble_npl_event*) {
+  voice_event_pending.store(false);
   const auto conn = voice_owner.conn_handle;
-  if (queued_epoch == voice_epoch() && s_transport &&
-      s_transport->connection_identity() == voice_owner && secure_owner(conn)) {
-    for (auto& p : packets) {
-      for (int j=0; j<4; ++j) p[j] = token >> (8*j);
-      auto* buf = ble_hs_mbuf_from_flat(p.data(), p.size());
-      if (!buf || ble_gatts_notify_custom(conn, voice_handle, buf)) break;
+  for (int sent=0; sent<kVoicePacketsPerPump; ++sent) {
+    ai_keyboard::VoicePacket packet;
+    std::uint32_t epoch = 0, token = 0;
+    portENTER_CRITICAL(&voice_mux);
+    epoch = voice_backlog.epoch(voice_now_ms());
+    token = voice_backlog.token();
+    const bool available = epoch != 0 && voice_backlog.front(&packet);
+    portEXIT_CRITICAL(&voice_mux);
+    if (!available) return;
+    if (!s_transport || !(s_transport->connection_identity() == voice_owner) ||
+        !secure_owner(conn)) {
+      portENTER_CRITICAL(&voice_mux);
+      voice_backlog.cancel();
+      portEXIT_CRITICAL(&voice_mux);
+      return;
     }
-  } else if (queued_epoch == active_epoch.load()) {
-    active_epoch.store(0);
+    // Congested: keep the packet. The next 20 ms capture block retries.
+    if (os_msys_num_free() <= kVoiceReservedMbufs) return;
+    for (int j=0; j<4; ++j) packet[j] = token >> (8*j);
+    auto* buf = ble_hs_mbuf_from_flat(packet.data(), packet.size());
+    if (!buf || ble_gatts_notify_custom(conn, voice_handle, buf)) return;
+    portENTER_CRITICAL(&voice_mux);
+    // The producer may have dropped the oldest packet meanwhile, but only
+    // when the buffer was full; losing one more then is harmless.
+    if (voice_backlog.epoch(voice_now_ms()) == epoch) voice_backlog.pop();
+    portEXIT_CRITICAL(&voice_mux);
   }
-  pending.store(false);
 }
 
+// Commands: 0 stop, 1 start from now, 2 heartbeat, 3 start and include the
+// audio buffered since the last voice key press.
 int voice_control(std::uint16_t conn, std::uint16_t attr,
                   ble_gatt_access_ctxt* ctx, void*) {
   std::uint8_t cmd[5]{};
@@ -648,20 +686,18 @@ int voice_control(std::uint16_t conn, std::uint16_t attr,
   if (!enabled) return BLE_ATT_ERR_UNLIKELY;
   std::uint32_t id = 0;
   std::memcpy(&id, cmd+1, sizeof(id));
-  if (cmd[0] == 1 && id && !voice_epoch()) {
-    voice_owner = owner;
-    token = id;
-    renewed_ms.store(esp_timer_get_time()/1000);
-    if (++serial == 0) ++serial;
-    active_epoch.store(serial);
-    return 0;
+  const auto now = voice_now_ms();
+  bool ok = false;
+  portENTER_CRITICAL(&voice_mux);
+  if (cmd[0] == 1 || cmd[0] == 3) {
+    ok = voice_backlog.start(id, cmd[0] == 3, now);
+    if (ok) voice_owner = owner;
+  } else if (voice_owner == owner) {
+    if (cmd[0] == 0) ok = voice_backlog.stop(id);
+    else if (cmd[0] == 2) ok = voice_backlog.renew(id, now);
   }
-  if (!(voice_owner == owner) || token != id || !voice_epoch())
-    return BLE_ATT_ERR_UNLIKELY;
-  if (cmd[0] == 0) active_epoch.store(0);
-  else if (cmd[0] == 2) renewed_ms.store(esp_timer_get_time()/1000);
-  else return BLE_ATT_ERR_UNLIKELY;
-  return 0;
+  portEXIT_CRITICAL(&voice_mux);
+  return ok ? 0 : BLE_ATT_ERR_UNLIKELY;
 }
 
 #define BV_UUID(n) BLE_UUID128_INIT(n,0x19,0xcf,0x97,0xa1,0xb0,0x60,0xa4,0x51,0x4f,0x96,0x09,0xe6,0xe7,0x57,0x66)
@@ -800,15 +836,18 @@ void log_connection_desc(const char* phase, std::uint16_t conn_handle) {
 }  // namespace
 
 std::uint32_t voice_epoch() {
-  const auto epoch = active_epoch.load();
-  const auto last = renewed_ms.load();
-  const auto now = static_cast<std::uint32_t>(esp_timer_get_time()/1000);
-  if (epoch && now - last >= 2500 && last == renewed_ms.load()) {
-    auto expected = epoch;
-    active_epoch.compare_exchange_strong(expected, 0);
-    return 0;
-  }
+  portENTER_CRITICAL(&voice_mux);
+  const auto epoch = voice_backlog.epoch(voice_now_ms());
+  portEXIT_CRITICAL(&voice_mux);
   return epoch;
+}
+
+bool arm_voice_preroll() {
+  if (!voice_subscriber_present.load()) return false;
+  portENTER_CRITICAL(&voice_mux);
+  const bool armed = voice_backlog.arm(voice_now_ms());
+  portEXIT_CRITICAL(&voice_mux);
+  return armed;
 }
 
 void queue_voice(std::uint32_t epoch, const std::int16_t* samples) {
@@ -819,14 +858,14 @@ void queue_voice(std::uint32_t epoch, const std::int16_t* samples) {
     previous = epoch;
     index = seq = 0;
   }
-  if (pending.exchange(true)) {
-    seq += 2;
-    return;
+  for (int half=0; half<2; ++half) {
+    const auto packet = babea::encode(samples + half*160, 0, seq++, index);
+    portENTER_CRITICAL(&voice_mux);
+    voice_backlog.push(epoch, packet);
+    portEXIT_CRITICAL(&voice_mux);
   }
-  queued_epoch = epoch;
-  packets[0] = babea::encode(samples, 0, seq++, index);
-  packets[1] = babea::encode(samples+160, 0, seq++, index);
-  ble_npl_eventq_put(nimble_port_get_dflt_eventq(), &voice_event);
+  if (!voice_event_pending.exchange(true))
+    ble_npl_eventq_put(nimble_port_get_dflt_eventq(), &voice_event);
 }
 
 esp_err_t BleHidTransport::begin() {
@@ -1041,7 +1080,7 @@ bool BleHidTransport::management_owner_work_pending() const {
 }
 
 bool BleHidTransport::management_work_pending() const {
-  return management_callback_in_flight() || voice_epoch() || pending.load() ||
+  return management_callback_in_flight() || voice_epoch() ||
          management_quiesce_interrupted() ||
          config_transfer_pending(
              static_cast<std::uint64_t>(esp_timer_get_time())) ||
@@ -3075,6 +3114,7 @@ int BleHidTransport::handle_gap_event(ble_gap_event* event) {
             if (!subscribed[i]) {
               subscribed[i] = true;
               subscribers[i] = conn;
+              voice_subscriber_present.store(true);
               break;
             }
           }
@@ -3322,6 +3362,15 @@ esp_err_t BleHidTransport::init_low_level() {
 
 esp_err_t BleHidTransport::register_config_service() {
   ble_npl_event_init(&voice_event, transmit_voice, nullptr);
+  auto* slots = static_cast<ai_keyboard::VoicePacket*>(heap_caps_malloc(
+      kVoiceBacklogPackets * sizeof(ai_keyboard::VoicePacket),
+      MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  if (slots == nullptr) {
+    // Typing must keep working; only the wireless microphone is unavailable.
+    ESP_LOGE(kTag, "voice backlog allocation failed");
+  }
+  voice_backlog.set_storage(slots,
+                            slots == nullptr ? 0U : kVoiceBacklogPackets);
   int rc = ble_gatts_count_cfg(kConfigServices);
   if (rc != 0) {
     ESP_LOGE(kTag, "ble_gatts_count_cfg config service failed: %d", rc);

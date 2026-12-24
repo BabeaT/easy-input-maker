@@ -2981,6 +2981,39 @@ void speaker_asset_wifi_admission_owns_ingress_power_and_listener_epoch() {
   assert(client_close < listener_retire);
 }
 
+void keyboard_report_ranges_cover_every_parsed_keycode() {
+  // F13-F24 parse to 0x68-0x73. A descriptor that stops at 0x65 lets the
+  // configuration save and then makes the host discard every such key press.
+  const std::string f24 = "0x73";
+  for (const char* path :
+       {"main/platform/usb_hid.cpp", "main/platform/ble_hid.cpp"}) {
+    const auto source = read_source(path);
+    assert(source.find("0x25, " + f24 + ",") != std::string::npos);
+    assert(source.find("0x29, " + f24 + ",") != std::string::npos);
+    assert(source.find("0x25, 0x65,") == std::string::npos);
+    assert(source.find("0x29, 0x65,") == std::string::npos);
+  }
+}
+
+void wireless_voice_leaves_room_for_control_traffic() {
+  const auto ble = read_source("main/platform/ble_hid.cpp");
+  const auto pump = section(ble, "void transmit_voice(", "int voice_control(");
+  const auto reserve = pump.find("os_msys_num_free() <= kVoiceReservedMbufs");
+  const auto notify = pump.find("ble_gatts_notify_custom");
+  const auto pop = pump.find("voice_backlog.pop()");
+  assert(reserve != std::string::npos);
+  assert(reserve < notify);
+  assert(notify < pop);  // a refused notification stays queued
+
+  const auto app_main = read_source("main/app_main.cpp");
+  const auto dispatch =
+      app_main.find("dispatch_firmware_event(app, event.input, firmware_event);");
+  const auto arm = app_main.find("app->usb.arm_wireless_preroll()");
+  assert(dispatch != std::string::npos);
+  assert(arm != std::string::npos);
+  assert(dispatch < arm);
+}
+
 void encoder_text_caret_selection_uses_native_keyboard_chords() {
   const auto app_main = read_source("main/app_main.cpp");
   const auto usb = read_source("main/platform/usb_hid.cpp");
@@ -3666,6 +3699,8 @@ int main() {
   speaker_asset_wifi_admission_owns_ingress_power_and_listener_epoch();
   speaker_asset_endpoint_accept_retires_before_lifetime_unlock();
   speaker_asset_boot_read_uses_the_protocol_store_runner();
+  keyboard_report_ranges_cover_every_parsed_keycode();
+  wireless_voice_leaves_room_for_control_traffic();
   encoder_text_caret_selection_uses_native_keyboard_chords();
   ble_persistence_is_capacity_safe_and_migrated_before_advertising();
   peripheral_power_lifecycle_is_system_owned_and_ordered();

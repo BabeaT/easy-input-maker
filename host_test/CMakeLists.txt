@@ -57,6 +57,7 @@ add_library(easy_input_keyboard_core
   ../components/keyboard/src/speaker_service_startup.cpp
   ../components/keyboard/src/status_hid_protocol.cpp
   ../components/keyboard/src/transport_routing.cpp
+  ../components/keyboard/src/voice_backlog.cpp
 )
 
 target_include_directories(easy_input_keyboard_core
@@ -313,3 +314,4 @@ add_keyboard_host_test(speaker_service_startup_tests)
 add_keyboard_host_test(status_hid_protocol_tests)
 add_keyboard_host_test(transport_routing_tests)
 add_keyboard_host_test(usb_hid_endpoint_arbiter_tests)
+add_keyboard_host_test(voice_backlog_tests)

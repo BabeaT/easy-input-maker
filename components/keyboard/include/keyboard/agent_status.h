@@ -10,6 +10,10 @@ constexpr std::uint8_t kAgentStatusReportId = 0x12;
 constexpr std::size_t kAgentStatusPayloadLen = 16;
 constexpr std::uint32_t kAgentStatusMaxTtlMs = 12U * 60U * 60U * 1000U;
 
+// Flag on kRunning: the desktop is recording, shown as a red strip. Firmware
+// that predates the flag ignores it and keeps showing plain "running".
+constexpr std::uint8_t kAgentStatusFlagRecording = 0x01;
+
 enum class AgentStatusState : std::uint8_t {
   kIdle = 0,
   kRunning = 1,

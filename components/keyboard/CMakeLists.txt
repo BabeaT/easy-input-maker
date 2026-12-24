@@ -35,6 +35,7 @@ idf_component_register(
     "src/speaker_service_startup.cpp"
     "src/status_hid_protocol.cpp"
     "src/transport_routing.cpp"
+    "src/voice_backlog.cpp"
   INCLUDE_DIRS
     "include"
 )

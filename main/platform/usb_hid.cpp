@@ -353,6 +353,16 @@ bool UsbHidTransport::microphone_streaming() const {
   return microphone_streaming_.load(std::memory_order_acquire);
 }
 
+void UsbHidTransport::arm_wireless_preroll() {
+  if (mounted() || !arm_voice_preroll()) {
+    return;
+  }
+  if (microphone_task_ != nullptr) {
+    xTaskNotifyGive(microphone_task_);
+  }
+  notify_work_ready();
+}
+
 void UsbHidTransport::on_audio_streaming_changed(bool enabled) {
   microphone_epoch_.fetch_add(1);
   microphone_requested_.store(enabled, std::memory_order_release);

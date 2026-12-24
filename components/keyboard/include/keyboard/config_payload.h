@@ -27,6 +27,8 @@ enum class EncoderScrollAxis {
 enum class EncoderRotationMode {
   Scroll,
   Cursor,
+  // Each detent taps the action bound to encoder.left / encoder.right.
+  Keys,
 };
 
 enum class PttMode {

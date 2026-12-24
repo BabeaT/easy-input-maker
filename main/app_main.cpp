@@ -356,6 +356,8 @@ const char* encoder_rotation_mode_name(ai_keyboard::EncoderRotationMode mode) {
       return "scroll";
     case ai_keyboard::EncoderRotationMode::Cursor:
       return "cursor";
+    case ai_keyboard::EncoderRotationMode::Keys:
+      return "keys";
   }
   return "unknown";
 }
@@ -1435,6 +1437,10 @@ void dispatch_firmware_event(AppContext* app,
   }
 }
 
+// The knob has no usable release edge for a detent (and a click is only known
+// at release), so its bound action is always sent as one short tap.
+void tap_bound_action(AppContext* app, ai_keyboard::InputId input);
+
 void dispatch_encoder_press_click(AppContext* app) {
   const auto& action = app->config_state.keymap().action_for(ai_keyboard::InputId::EncoderPress);
   if (action.kind == ai_keyboard::ActionKind::ScrollAxisToggle) {
@@ -1463,13 +1469,18 @@ void dispatch_encoder_press_click(AppContext* app) {
     return;
   }
 
+  tap_bound_action(app, ai_keyboard::InputId::EncoderPress);
+}
+
+void tap_bound_action(AppContext* app, ai_keyboard::InputId input) {
+  const auto& action = app->config_state.keymap().action_for(input);
   const auto press_event =
       ai_keyboard::event_for_action(action,
                                     ai_keyboard::InputPhase::Pressed,
                                     app->config_state.ptt_hotkey(),
                                     app->config_state.edit_ptt_hotkey(),
                                     app->config_state.target_platform());
-  dispatch_firmware_event(app, ai_keyboard::InputId::EncoderPress, press_event);
+  dispatch_firmware_event(app, input, press_event);
 
   const auto release_event =
       ai_keyboard::event_for_action(action,
@@ -1479,7 +1490,7 @@ void dispatch_encoder_press_click(AppContext* app) {
                                     app->config_state.target_platform());
   if (release_event.kind != ai_keyboard::FirmwareEventKind::None) {
     vTaskDelay(delay_ticks(15));
-    dispatch_firmware_event(app, ai_keyboard::InputId::EncoderPress, release_event);
+    dispatch_firmware_event(app, input, release_event);
   }
 }
 
@@ -2187,6 +2198,25 @@ bool dispatch_encoder_text_selection_step(
   return true;
 }
 
+void dispatch_encoder_keys(AppContext* app,
+                           const easy_input::InputEvent& event) {
+  // Same physical orientation as cursor mode: a negative logical step is a
+  // clockwise turn, which is the "right" binding in the configuration.
+  const bool clockwise = event.encoder_step < 0;
+  const auto input = clockwise ? ai_keyboard::InputId::EncoderRight
+                               : ai_keyboard::InputId::EncoderLeft;
+  const int taps = std::clamp(encoder_step_count(event.encoder_step),
+                              1,
+                              kEncoderCursorMaxTapsPerEvent);
+  show_encoder_scroll_feedback(app, 0, clockwise ? 1 : -1, millis());
+  for (int index = 0; index < taps; ++index) {
+    if (index != 0) {
+      vTaskDelay(delay_ticks(kEncoderCursorTapGapMs));
+    }
+    tap_bound_action(app, input);
+  }
+}
+
 bool dispatch_encoder_rotation(AppContext* app, const easy_input::InputEvent& event) {
   if (!app->encoder_text_selection_active &&
       encoder_text_selection_owns_keyboard_transport(app)) {
@@ -2202,6 +2232,10 @@ bool dispatch_encoder_rotation(AppContext* app, const easy_input::InputEvent& ev
     return true;
   }
 
+  if (config.mode == ai_keyboard::EncoderRotationMode::Keys) {
+    dispatch_encoder_keys(app, event);
+    return true;
+  }
   const auto axis = active_encoder_axis(app, config);
   if (config.mode == ai_keyboard::EncoderRotationMode::Cursor) {
     const auto& press_action = app->config_state.keymap().action_for(
@@ -2929,6 +2963,11 @@ bool handle_input_event(const easy_input::InputEvent& event, void* context) {
                                     app->config_state.target_platform());
   handle_ptt_keyboard_audio(app, action, event.phase, name);
   dispatch_firmware_event(app, event.input, firmware_event);
+  if (event.phase == ai_keyboard::InputPhase::Pressed &&
+      ai_keyboard::is_voice_trigger(action)) {
+    // After the key report, so buffering can never delay the key itself.
+    app->usb.arm_wireless_preroll();
+  }
   return true;
 }
 

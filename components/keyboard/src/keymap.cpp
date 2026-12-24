@@ -121,4 +121,14 @@ std::string semantic_hotkey(ActionKind action, HostPlatform platform) {
   }
 }
 
+bool is_voice_trigger(const Action& action) {
+  if (action.kind == ActionKind::VoicePttHold ||
+      action.kind == ActionKind::EditPttHold) {
+    return true;
+  }
+  return action.kind == ActionKind::Hotkey &&
+         (action.hotkey == "F13" || action.hotkey == "F14" ||
+          action.hotkey == "F15");
+}
+
 }  // namespace ai_keyboard

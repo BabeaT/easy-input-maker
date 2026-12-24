@@ -568,6 +568,13 @@ void StatusLedStrip::render_agent_status() {
     return;
   }
 
+  if (agent_status_.state == ai_keyboard::AgentStatusState::kRunning &&
+      (agent_status_.flags & ai_keyboard::kAgentStatusFlagRecording) != 0U) {
+    // Evenly lit, unlike the centre-weighted pink-red of kFailed.
+    set_all({34, 0, 0});
+    return;
+  }
+
   const auto color = agent_status_color(agent_status_.state);
   const auto center = leds_.size() / 2U;
   for (std::size_t index = 0; index < leds_.size(); ++index) {

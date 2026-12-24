@@ -118,5 +118,8 @@ FirmwareEvent event_for_action(const Action& action,
                                HostPlatform platform = HostPlatform::MacOS);
 const char* host_platform_name(HostPlatform platform);
 std::string semantic_hotkey(ActionKind action, HostPlatform platform);
+// Keys that open the desktop microphone: the factory voice actions and the
+// F13-F15 triggers written by the desktop client.
+bool is_voice_trigger(const Action& action);
 
 }  // namespace ai_keyboard

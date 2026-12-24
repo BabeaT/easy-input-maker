@@ -45,6 +45,9 @@ class UsbHidTransport {
   bool mounted() const;
   bool ready() const;
   bool microphone_streaming() const;
+  // Starts buffering the microphone for a wireless desktop session that is
+  // about to be requested. No-op while USB owns the keyboard.
+  void arm_wireless_preroll();
   std::uint32_t connection_epoch() const;
 
   // TinyUSB lifecycle callbacks. They only advance the monotonic endpoint

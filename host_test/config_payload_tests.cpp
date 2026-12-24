@@ -665,6 +665,24 @@ void existing_copy_paste_hotkey_and_fixed_text_actions_still_work() {
   assert(text_up.kind == ai_keyboard::FirmwareEventKind::None);
 }
 
+void encoder_keys_mode_binds_rotation_actions() {
+  auto json = payload_with_encoder_press("disabled", "keys");
+  const auto bind = [&json](const std::string& side, const std::string& hotkey) {
+    const auto name = json.find("\"" + side + "\"", json.find("\"encoder\""));
+    assert(name != std::string::npos);
+    const auto value = json.find("\"disabled\"", name);
+    assert(value != std::string::npos);
+    json.replace(value, 10, "{\"hotkey\":\"" + hotkey + "\"}");
+  };
+  bind("left", "F19");
+  bind("right", "F20");
+  const auto result = ai_keyboard::parse_config_payload(json);
+  assert(result.status == ConfigParseStatus::Ok);
+  assert(result.config.encoder_scroll.mode == EncoderRotationMode::Keys);
+  assert(result.config.keymap.action_for(InputId::EncoderLeft).hotkey == "F19");
+  assert(result.config.keymap.action_for(InputId::EncoderRight).hotkey == "F20");
+}
+
 void text_caret_selection_requires_cursor_mode_and_encoder_press() {
   const auto valid = ai_keyboard::parse_config_payload(
       payload_with_encoder_press("text_caret_select", "cursor"));
@@ -782,6 +800,7 @@ int main() {
   rejects_noncanonical_host_action_without_changing_state();
   all_eight_keys_use_the_same_host_action_config_and_event_path();
   existing_copy_paste_hotkey_and_fixed_text_actions_still_work();
+  encoder_keys_mode_binds_rotation_actions();
   text_caret_selection_requires_cursor_mode_and_encoder_press();
   accepts_fixed_text_at_the_960_utf8_byte_limit();
   rejects_fixed_text_above_the_960_utf8_byte_limit();
