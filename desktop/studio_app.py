@@ -36,13 +36,14 @@ from PySide6.QtNetwork import QLocalServer, QLocalSocket  # noqa: E402
 from PySide6.QtWidgets import QApplication, QMainWindow, QMenu, QSystemTrayIcon  # noqa: E402
 
 import apps  # noqa: E402
+import beats  # noqa: E402
 import flows  # noqa: E402
 import padmap  # noqa: E402
 import voice_core as core  # noqa: E402
 from capsule import Capsule  # noqa: E402
 from machine import VOICE_ACTIONS, DictationMachine  # noqa: E402
 
-VERSION = "2.2.0"
+VERSION = "2.3.0"
 FREE_WEB_MS = 60_000  # the closed book gives its web engine memory back after this
 APP_KEY = "BabeaT-Studio-2"
 FONTS = HERE / "ui" / "fonts"
@@ -178,6 +179,9 @@ class StudioApp:
         self.meet_action = QAction("会议麦克风 ON AIR", menu, checkable=True)
         self.meet_action.triggered.connect(self.on_meet_action)
         menu.addAction(self.meet_action)
+        self.play_action = QAction("娱乐模式", menu, checkable=True)
+        self.play_action.triggered.connect(self.on_play_action)
+        menu.addAction(self.play_action)
         self.pause_keys = QAction("暂停接管按键", menu, checkable=True)
         self.pause_keys.triggered.connect(self.set_key_pause)
         menu.addAction(self.pause_keys)
@@ -214,7 +218,14 @@ class StudioApp:
         self.set_tray(self.idle_tray_state())
 
     def apply_bindings(self):
-        self.hook.set_bindings(padmap.bindings(self.studio.triggers()) if self.takeover else {})
+        play = self.studio.play_state()
+        if play["on"]:
+            keys = beats.KEYS if play["keys"] != "off" else {}
+        else:
+            keys = padmap.bindings(self.studio.triggers()) if self.takeover else {}
+            if play["waiting"]:  # the keyboard still sends the play keys
+                keys = {**keys, **dict.fromkeys(beats.KEYS, "stale")}
+        self.hook.set_bindings(keys)
 
     def idle_tray_state(self):
         if not self.takeover:
@@ -246,12 +257,15 @@ class StudioApp:
         self.freer.stop()
         if self.window is None:
             from PySide6.QtWebChannel import QWebChannel
+            from PySide6.QtWebEngineCore import QWebEngineSettings
             from PySide6.QtWebEngineWidgets import QWebEngineView
 
             class Book(QMainWindow):
                 def closeEvent(inner, event):  # noqa: N805
                     event.ignore()
                     inner.hide()
+                    if self.studio.play["on"]:  # the sound lives in this window
+                        self.set_play(False)
                     self.freer.start(FREE_WEB_MS)
 
             self.window = Book()
@@ -260,6 +274,7 @@ class StudioApp:
             self.window.resize(1320, 880)
             self.window.setMinimumSize(1100, 760)
             view = QWebEngineView(self.window)
+            view.settings().setAttribute(QWebEngineSettings.PlaybackRequiresUserGesture, False)
             channel = QWebChannel(view.page())  # dies with the page; the bridge stays
             channel.registerObject("studio", self.bridge)
             view.page().setWebChannel(channel)
@@ -292,7 +307,29 @@ class StudioApp:
             return "一直在录 · 再按一下收工 · Esc 作废"
         return "按住说 · 松开就塞进去 · 点一下可以一直录"
 
+    def set_play(self, on):
+        """Writing the keyboard takes a moment, so never on the UI thread."""
+        def run():
+            try:
+                self.studio.set_play(on)
+            except Exception as exc:
+                self.pump.core.emit("play", json.dumps(self.studio.play_state()))
+                self.pump.core.emit("toast", json.dumps({"msg": self.deps.message(exc, "没切成"), "kind": "admin"}))
+        threading.Thread(target=run, daemon=True).start()
+
+    def on_play_action(self, on):
+        if on:
+            self.show_window()
+        self.set_play(on)
+
     def on_key(self, action, down, vk):
+        if vk in beats.KEYS and action == beats.KEYS[vk]:
+            self.bridge.push.emit("pad", json.dumps({"k": action, "down": down, "t": time.time() * 1000}))
+            return
+        if action == "stale":
+            if down:
+                self.capsule.warn("HOLD UP", "键盘还是娱乐模式的键位 · 插一下 USB 就换回来", 3000)
+            return
         now = int(time.monotonic() * 1000)
         if action in VOICE_ACTIONS:
             cmds = self.machine.press(action, now) if down else self.machine.release(action, now)
@@ -445,6 +482,9 @@ class StudioApp:
                 self.tray.showMessage("BabeaT Studio", p["error"], QSystemTrayIcon.Warning)
             if self.tray_state in ("off", "ready", "live"):
                 self.set_tray(self.idle_tray_state())
+        elif kind == "play":
+            self.apply_bindings()
+            self.play_action.setChecked(bool(p.get("on")))
         elif kind == "settings":
             self.machine.set_mode(p.get("trigger_mode"))
             self.apply_bindings()
@@ -470,7 +510,7 @@ class StudioApp:
             nav, self.pending_nav = self.pending_nav, None
             return dict(version=VERSION, nav=nav, engine=s.engine_status(), settings=s.public_settings(),
                         flows=flows.FLOWS, edit_prompt=flows.EDIT_PROMPT, terminals=sorted(apps.TERMINALS), meeting=s.meeting_state(),
-                        keyboard=s.keyboard_state(), today=s.today(), devices=devices,
+                        keyboard=s.keyboard_state(), today=s.today(), devices=devices, play=s.play_state(),
                         catalog=dict(actions={k: dict(label=v[0], kind=v[1]) for k, v in padmap.ACTIONS.items()},
                                      categories=padmap.CATEGORIES, trigger_labels=padmap.TRIGGER_LABELS))
         if method == "today":
@@ -549,6 +589,20 @@ class StudioApp:
             return s.sound_write()
         if method == "soundCancel":
             return s.sound_cancel()
+        if method == "playMode":
+            return s.set_play(args[0])
+        if method == "beats":
+            return dict(s.beats.state(), play=s.play_state())
+        if method == "beatsSave":
+            s.beats.save(args[0])
+            return True
+        if method == "beatAdd":
+            return dict(id=s.beats.add(args[0], args[1]), samples=s.beats.samples)
+        if method == "beatRead":
+            return s.beats.read(args[0])
+        if method == "beatRemove":
+            s.beats.remove(args[0])
+            return s.beats.samples
         if method == "openData":
             os.startfile(str(core.DATA))
             return True

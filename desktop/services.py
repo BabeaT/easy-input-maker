@@ -15,6 +15,7 @@ from pathlib import Path
 import numpy as np
 
 import apps
+import beats
 import exporter
 import flows
 import padmap
@@ -216,6 +217,11 @@ class Studio:
         self.kit_lock = threading.Lock()
         self.kit_job = None             # {done, total} while sounds are being written
         self.kit_cancel = threading.Event()
+        self.beats = beats.Store(Path(data_dir or core.DATA) / "Beats")
+        # keys: "off", "pads" (knob needs newer firmware), "all"; note: why the keyboard did not switch
+        self.play = dict(on=False, keys="off", note="")
+        self.play_lock = threading.Lock()
+        self.play_retry = True          # try the keyboard once per plug-in, not every 4 s
         self.closed = threading.Event()
         self.lights = Lights(deps.light, lambda: self.cfg.get("lights", True))
         self.battery = dict(percent=None, usb=False, low=False)
@@ -250,6 +256,8 @@ class Studio:
     def close(self):
         self.closed.set()
         self.kit_cancel.set()
+        if self.play["on"]:
+            self.set_play(False)
         self.meeting.stop()
         if self.session:
             self.cancel()
@@ -318,11 +326,12 @@ class Studio:
                     if not n:
                         self.kb.update(path=None, baseline=None, keys=None, knob=None)
                     self.battery_due = 0.0
+                    self.play_retry = True
                     self.emit("keyboard", self.keyboard_state())
                 self.deps.keep_link(n == 0 and bool(self.cfg.get("ble_keepalive", True)))
             except Exception:
                 pass
-            for job in (self._poll_battery, self._warn_admin):
+            for job in (self._play_keys, self._poll_battery, self._warn_admin):
                 try:
                     job()
                 except Exception:
@@ -977,6 +986,12 @@ class Studio:
             return None  # only decides what is offered; the job itself succeeded
 
     def keyboard_read(self):
+        if self.beats.borrowed():  # put the user's keys back before showing them
+            self.play_retry = True
+            self._play_keys()
+            if self.play["on"] or self.play["note"]:
+                raise StudioError(self.play["note"] or "现在是娱乐模式的键位，先切回工作模式")
+
         def work(path):
             data, platform, factory = self.deps.kb_export(path)
             self.deps.kb_backup(data)
@@ -1027,6 +1042,82 @@ class Studio:
         if not base:
             raise StudioError("先读取键盘")
         return self._kb_job(lambda path: (self.deps.kb_platform(path, base, "windows"), "windows", False))
+
+    # ---------- play mode ----------
+    def play_state(self):
+        return dict(self.play, waiting=not self.play["on"] and self.beats.borrowed() is not None)
+
+    def set_play(self, on):
+        """Switch between work and play. Play always starts; without the
+        keyboard the pads on the screen and the computer's keys still work."""
+        on = bool(on)
+        if on and self.session:
+            raise StudioError("先结束听写再切到娱乐模式")
+        if on and self.kit_job:
+            raise StudioError("正在给键盘写声音，写完再切")
+        self.play["on"] = on
+        self.play_retry = True
+        self._play_keys()
+        self.emit("play", self.play_state())
+        return self.play_state()
+
+    def _play_keys(self):
+        """Bring the keyboard's key map in line with the mode."""
+        with self.play_lock:
+            on, held = self.play["on"], self.beats.borrowed()
+            if on == (held is not None) and (not on or self.play["keys"] != "off"):
+                self.play_retry = False
+                return
+            if not self.play_retry or self.kb["busy"] or self.session:
+                return
+            if not self.deps.usb_keyboards():
+                self.play.update(keys="off", note="插上 USB，键盘的八个键和旋钮就能用" if on else "")
+                return
+            self.play_retry = False
+            try:
+                if on:
+                    self._borrow_keys(held)
+                else:
+                    self._return_keys(held)
+                self.play["note"] = ""
+            except Exception as exc:
+                self.play.update(keys="off", note=self.deps.message(exc, "没能给键盘换键位，重新插一下 USB 再试"))
+        self.emit("play", self.play_state())
+
+    def _borrow_keys(self, held):
+        self._kb_claim()
+        try:
+            path = self._kb_path()
+            now = self.deps.kb_export(path)
+            knob = bool(self._studio_firmware(path))
+            if not (held and now[0] == held[1]):  # else a crash left ours in place
+                ours = self.deps.kb_patch(now[0], dict(beats.PADS, **({"knob": beats.KNOB} if knob else {})))
+                self.beats.borrow(now[0], ours)
+                try:
+                    self.deps.kb_write(path, now, ours)
+                except Exception:
+                    if self.deps.kb_export(path)[0] == now[0]:
+                        self.beats.returned()
+                    raise
+            self.play["keys"] = "all" if knob else "pads"
+            self.kb.update(baseline=None, keys=None, knob=None)
+        finally:
+            self.kb["busy"] = False
+
+    def _return_keys(self, held):
+        original, ours = held
+
+        def work(path):
+            now = self.deps.kb_export(path)
+            if now[0] == ours:
+                self.deps.kb_write(path, now, original)
+                now = (original, now[1], False)
+            # Anything else was written by somebody after us: leave it alone.
+            self.beats.returned()
+            return now
+        self._kb_job(work)
+        self.play["keys"] = "off"
+        self.emit("keyboard", self.keyboard_state())
 
     # ---------- the keyboard's own sounds ----------
     def sound_state(self):

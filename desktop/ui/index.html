@@ -13,6 +13,7 @@
 <div class="book">
   <div class="book-top">
     <div class="wordmark"><img class="brand-mark" src="brand/studio.png" alt=""><b class="piece" data-drip="#D8FF3E|5|22">BABEAT</b><span class="wm">STUDIO</span></div>
+    <div class="mode" id="mode" role="group" aria-label="模式"><button data-mode="work" class="on">工作</button><button data-mode="play">娱乐</button></div>
     <span class="st first"><i id="engDot"></i><span id="engTxt">ENGINE…</span></span>
     <span class="st"><i id="usbDot" class="off"></i><span id="usbTxt">USB —</span></span>
     <span class="st" id="batBox" hidden><i id="batDot"></i><span id="batTxt"></span></span>
@@ -34,6 +35,16 @@
     <button data-t="rules">RULES<span>设置</span></button>
   </nav>
 
+  <nav class="tabs" id="playTabs">
+    <button data-b="pads" class="on">PLAY<span>开打</span></button>
+    <button data-b="sounds">SOUND<span>音色</span></button>
+    <button data-b="fx">FX<span>效果</span></button>
+  </nav>
+
+  <div class="spread" id="s-play">
+    <div class="pg noise" id="playL"></div>
+    <div class="pg r kraft noise" id="playR"></div>
+  </div>
   <div class="spread on" id="s-today">
     <div class="pg noise" id="todayL"></div>
     <div class="pg r dots noise" id="todayR"></div>
@@ -64,6 +75,8 @@
   </div>
 </div>
 <div class="toast" id="toast"></div>
+<script src="sounds.js"></script>
+<script src="beats.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

@@ -108,6 +108,16 @@ class Integration(unittest.TestCase):
         self.assertEqual(after.pop("idle_sleep_minutes"),60)
         self.assertEqual(after,before)
 
+    def test_play_keys_are_a_map_the_firmware_accepts(self):
+        import beats
+        ours=board.patch_keys(self.data,{**beats.PADS,"knob":beats.KNOB})
+        doc,keys=board.configuration(ours)
+        self.assertEqual([keys[f"KEY{i+1}"]["press"] for i in range(8)],list(beats.PADS.values()))
+        self.assertEqual(doc["profiles"][0]["encoder"]["scroll"]["mode"],"keys")
+        probe=Path(__file__).parent/".venv/protocol_probe.exe"
+        if not probe.exists(): self.skipTest("build the firmware probe first")
+        self.assertEqual(subprocess.run([str(probe)],input=b"".join(board.reports(ours))).returncode,0)
+
     def test_studio_firmware_is_recognised(self):
         for version,ok in (("0.4.54-idf-v2-studio-v1",True),("0.4.54-idf-v2-st",True),("0.5.0-idf-v2-studio-v3",True),
                            ("0.4.53-idf-v2-ble-store-v1",False),("0.4.60-idf-v2-ble-store-v2",False),

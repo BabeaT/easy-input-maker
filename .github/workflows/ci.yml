@@ -46,8 +46,9 @@ jobs:
       - run: sh build-sound-probe.sh
       - run: >
           python -m unittest test_segmenter test_marks test_machine test_padmap test_flows
-          test_history test_services test_studio_extra test_ble_link test_sound_kit
-      - run: node --check ui/app.js && node --check ui/preview.js
+          test_history test_services test_studio_extra test_ble_link test_sound_kit test_beats
+      - run: for f in ui/*.js; do node --check "$f" || exit 1; done
+      - run: node test_sounds.js
 
   desktop-windows:
     runs-on: windows-latest
@@ -77,7 +78,7 @@ jobs:
       - shell: bash
         run: >
           set -o pipefail; python -X faulthandler -m unittest -v test_windows test_segmenter test_marks test_machine
-          test_padmap test_flows test_history test_services test_studio_extra test_ble_link test_sound_kit test_wireless
+          test_padmap test_flows test_history test_services test_studio_extra test_ble_link test_sound_kit test_beats test_wireless
           test_integration 2>&1 | tee "$RUNNER_TEMP/tests.txt"
       # Readable without signing in, unlike the log.
       - shell: bash

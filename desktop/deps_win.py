@@ -200,6 +200,14 @@ class WinDeps:
         original, platform, factory = baseline
         return board.sync_keys(path, original, edits, core.DATA / "Backups" / "Keymap", platform, factory)
 
+    def kb_patch(self, data, edits):
+        return board.patch_keys(data, edits)
+
+    def kb_write(self, path, baseline, data):
+        """Write a complete configuration. ``baseline``: what must be there now.
+        Kept apart from the backups of the user's own changes."""
+        return board.write_verified(path, baseline, data, core.DATA / "Backups" / "PlayMode")
+
     def kb_platform(self, path, baseline, target):
         return board.set_platform(path, baseline, target, core.DATA / "Backups" / "Keymap")
 

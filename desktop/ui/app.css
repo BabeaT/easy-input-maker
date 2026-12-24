@@ -352,3 +352,59 @@ textarea.inp{width:100%;min-height:150px;line-height:1.7;resize:vertical}
 .langs .row{margin:4px 0;align-items:flex-start;flex-wrap:nowrap}
 .langs .btn{flex:none}
 .langs small{color:var(--ink-3)}
+
+/* ===================== 娱乐模式 ===================== */
+.mode{display:flex;border:2px solid var(--acid);border-radius:4px;overflow:hidden;transform:rotate(-1deg)}
+.mode button{font:14px/1 var(--hand);padding:5px 14px;color:#D6CFC1}
+.mode button.on{background:var(--acid);color:#111}
+.mode button[disabled]{opacity:.6}
+#playTabs,body.play #tabs{display:none}
+body.play #playTabs{display:flex}
+#playL{background:#1B1A18;color:#EDE7DA;padding-left:40px;overflow:hidden auto}
+#playL h2{color:var(--acid);text-shadow:0 0 22px rgba(216,255,62,.45)}
+#playL h2::before{background:radial-gradient(closest-side,rgba(255,126,182,.4),transparent)}
+#playL .row{font:14px var(--hand);gap:12px}
+#playL .btn.lite{border-color:#D6CFC1;color:#D6CFC1}
+#playL #beatBpm{width:66px}
+#playL input[type=range],#playR input[type=range]{accent-color:var(--acid-2);width:110px;vertical-align:middle}
+#beatPads{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin:14px 0 16px;touch-action:none;user-select:none}
+.bp{position:relative;aspect-ratio:1/1.08;border-radius:9px;background:linear-gradient(#45423D,#2A2825);box-shadow:0 6px 0 #0B0B0A,inset 0 1px 0 rgba(255,255,255,.12);color:#EDE7DA;text-align:left;padding:9px 10px;transition:transform .04s,box-shadow .04s}
+.bp .n{position:absolute;left:10px;top:9px;font:400 14px/1 var(--display);color:#A9A296}.bp .k{position:absolute;right:10px;top:9px;font:11px var(--mono);color:#8F897E}
+.bp b{position:absolute;left:10px;right:8px;bottom:9px;font:400 16px/1.2 var(--hand);overflow:hidden;text-overflow:ellipsis}
+.bp .tn{position:absolute;right:10px;top:27px;font:400 13px var(--display);color:var(--pink)}
+.bp.sel{outline:2px solid var(--pink);outline-offset:3px}
+.bp.hit{transform:translateY(4px);background:var(--acid);color:#111;box-shadow:0 2px 0 #0B0B0A,0 0 34px rgba(216,255,62,.6)}
+.bp.hit .n,.bp.hit .k{color:#111}
+.splash{position:absolute;left:50%;top:44%;width:130px;height:130px;margin:-65px;pointer-events:none;z-index:2;animation:splash .38s ease-out forwards}
+@keyframes splash{from{transform:scale(.3);opacity:1}to{transform:scale(1.25);opacity:0}}
+#beatSteps{display:grid;grid-template-columns:repeat(16,1fr);gap:5px;margin-bottom:14px}
+#beatSteps i{height:9px;border-radius:2px;background:#3A3733}#beatSteps i:nth-child(4n+1){background:#5A5650}#beatSteps i.on{background:var(--rec)}
+#beatStatus{font:13px/1.7 var(--ui);color:#BDB6A8;margin:14px 0 0}
+#playR{text-align:left}
+.fxtag{font:400 58px/1.1 var(--spray);text-align:center;margin-top:2px}.fxtag span{font:400 40px/1 var(--brush);color:var(--rec);margin-left:14px;display:inline-block;transform:rotate(-6deg)}
+#fxAbout{font:17px var(--hand);color:var(--ink-2);text-align:center}
+#bigKnob{position:relative;width:min(300px,31vh);aspect-ratio:1;margin:14px auto 0;cursor:grab;touch-action:none;outline:0}
+#bigKnob svg{position:absolute;inset:0;width:100%;height:100%;fill:none;stroke-width:13;stroke-linecap:round;overflow:visible}
+#ringBg{stroke:#C9BC9F}#ring{stroke:#111}
+#bigKnob .cap{position:absolute;inset:15%;border-radius:50%;background:conic-gradient(#EDEDED,#BDBDBD,#F6F6F6,#B3B3B3,#EDEDED,#BABABA,#F2F2F2,#B8B8B8,#EDEDED);box-shadow:0 10px 22px rgba(0,0,0,.35),inset 0 0 0 3px #D9D9D9}
+#bigKnob .cap i{position:absolute;left:calc(50% - 4px);top:7%;width:8px;height:20%;border-radius:4px;background:var(--rec)}
+#fxSay{font:400 30px/1.2 var(--display);text-align:center;min-height:36px}
+#fxChips{justify-content:center;margin-top:12px}
+.fxc{position:relative;font:400 14px/1.1 var(--display);letter-spacing:.5px;padding:7px 11px;border:2px solid #111;border-radius:3px;text-align:center}
+.fxc small{display:block;font:12px var(--hand)}.fxc.on{background:#111;color:var(--acid)}
+.fxc.live::after{content:"";position:absolute;right:-5px;top:-5px;width:11px;height:11px;border-radius:50%;background:var(--rec);border:2px solid #111}
+#playR .tip{font:13px/1.6 var(--ui);color:var(--ink-2);text-align:center;margin:14px 0 0}
+#playR .cat{font:400 14px var(--hand);color:var(--ink-2);margin-bottom:6px}
+.kits{display:grid;grid-template-columns:repeat(auto-fill,minmax(82px,1fr));gap:8px}
+.kit{background:#1B1A18;color:#EDE7DA;border-radius:4px;padding:8px 4px 7px;text-align:center;border:2px solid #1B1A18}.kit b{display:block;font:400 17px/1.1 var(--display);overflow:hidden;white-space:nowrap}.kit small{font:12px var(--hand);color:#BDB6A8}
+.kit.on{background:var(--acid);color:#111;border-color:#111}.kit.on small{color:#111}.kit.mine b{font:400 15px/1.25 var(--hand)}
+.padname{font:26px/1.2 var(--hand);margin-bottom:8px}
+#playR .cats{gap:5px}#playR .cats .btn{padding:3px 8px}
+.lib{display:flex;flex-wrap:wrap;gap:7px;align-content:flex-start;min-height:92px;max-height:170px;overflow:auto}.lib .sk{cursor:pointer}.lib u{color:var(--rec);text-decoration:none;padding:0 2px}
+.padopts{display:grid;grid-template-columns:48px 1fr;gap:8px 10px;align-items:center;margin-top:12px;font:15px var(--hand)}.padopts em{font:13px var(--ui)}
+.mini{display:inline-flex;border:2px solid #111;border-radius:3px;overflow:hidden;width:max-content}.mini button{padding:3px 11px;font:14px var(--hand);border-left:2px solid #111}.mini button:first-child{border-left:0}.mini button.on{background:#111;color:var(--acid)}
+.fxlib{display:flex;flex-direction:column;gap:6px}
+.fxrow{display:grid;grid-template-columns:22px 1fr auto auto;gap:10px;align-items:center;background:#fff;border-radius:4px;padding:6px 10px;font:15px/1.25 var(--hand);opacity:.72}.fxrow.on{opacity:1}
+.fxrow b{font:400 17px var(--display);letter-spacing:.5px}.fxrow small{display:block;font:12px/1.3 var(--ui);color:var(--ink-3)}
+.fxrow .tick{width:20px;height:20px;border:2.5px solid #111;border-radius:4px}.fxrow.on .tick{background:var(--acid)}.fxrow.on .tick::before{content:"✓";font:15px/15px var(--ui)}
+.fxrow .os{display:flex;gap:8px;font:13px var(--hand)}.fxrow select.inp{font-size:13px;padding:2px 4px}

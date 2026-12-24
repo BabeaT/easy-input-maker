@@ -69,6 +69,7 @@ function fill(id, html) { const el = $(id); el.innerHTML = html; decorate(el); }
 /* ---------- tabs ---------- */
 function showTab(t) {
   current = t;
+  if (B.on) return;
   $$('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.t === t));
   $$('.spread').forEach(s => s.classList.toggle('on', s.id === 's-' + t));
   (RENDER[t] || (() => {}))();
@@ -460,8 +461,11 @@ function renderSounds(views, busy) {
 }
 function soundNote(job) { return `正在写 ${Math.floor(100 * job.done / Math.max(1, job.total))}%，先别拔线；写的时候按键照常能用`; }
 
-async function openCut(slot, file) {
-  const [, name, max] = SOUND_SLOTS.find(s => s[0] === slot);
+/* use: where the editor is shown and what happens to the result (娱乐模式 brings its own). */
+async function openCut(slot, file, use) {
+  const [, name, max] = use ? [0, use.name, use.max] : SOUND_SLOTS.find(s => s[0] === slot);
+  use = use || {box: '#padsR', open: () => current === 'pads' && !B.on, close: () => renderPads(),
+    save: (title, pcm) => soundJob(async () => { const s = await api('soundPut', slot, title, pcm); SND.cut = null; return s; }, '存好了，记得写进键盘')};
   if (file.size > 60 * 1048576) return toast('文件太大了，选 60 MB 以内的', true);
   toast('正在打开…');
   try {
@@ -474,8 +478,8 @@ async function openCut(slot, file) {
     let peak = 0; for (const v of mono) peak = Math.max(peak, Math.abs(v));
     let from = peak ? mono.findIndex(v => Math.abs(v) > peak * .05) : 0;
     from = Math.max(0, Math.min(from - SND_RATE * .005, mono.length - SND_RATE / 100)) | 0;
-    SND.cut = {slot, name, max, peak: peak || 1, file: file.name, mono, from, len: Math.min(max * SND_RATE, mono.length - from), gain: 100};
-    if (current === 'pads') renderPads();
+    SND.cut = {use, name, max, peak: peak || 1, file: file.name, mono, from, len: Math.min(max * SND_RATE, mono.length - from), gain: 100};
+    if (use.open()) use.box === '#padsR' ? renderPads() : renderCut('');
   } catch (e) { toast('这个文件打不开，换成 MP3 或 WAV 试试', true); }
 }
 
@@ -513,7 +517,8 @@ function drawWave(canvas, from, len, mark) {
 
 function renderCut(views) {
   const c = SND.cut, total = c.mono.length, limit = c.max * SND_RATE, least = SND_RATE / 100;
-  fill('#padsR', `${views}<div style="font:26px/1.2 var(--hand)">${c.name}：剪一段</div>
+  $(c.use.box).onclick = null;
+  fill(c.use.box, `${views}<div style="font:26px/1.2 var(--hand)">${c.name}：剪一段</div>
     <p style="font:13px/1.5 var(--ui);color:var(--ink-2);margin:4px 0 0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(c.file)} · 全长 ${(total / SND_RATE).toFixed(1)} 秒，最多用 ${c.max} 秒</p>
     <div class="sheet"><small style="font:12px var(--ui);color:var(--ink-3)">整首：点一下跳到那里</small><canvas id="cutAll" style="width:100%;height:44px;display:block;cursor:pointer"></canvas>
       <small style="font:12px var(--ui);color:var(--ink-3)">放大：拖两边改长短，拖中间挪位置</small><canvas id="cutNear" style="width:100%;height:120px;display:block;cursor:ew-resize;touch-action:none"></canvas>
@@ -549,7 +554,7 @@ function renderCut(views) {
   $('#cutLen').onchange = e => { c.len = (+e.target.value || c.max) * SND_RATE; e.target.blur(); paint(); };
   $('#cutGain').oninput = e => { c.gain = +e.target.value; };
   $('#cutPlay').onclick = playCut;
-  $('#cutNo').onclick = () => { stopCut(); SND.cut = null; renderPads(); };
+  $('#cutNo').onclick = () => { stopCut(); SND.cut = null; c.use.close(); };
   $('#cutOk').onclick = () => {
     stopCut();
     const part = cutSamples(), pcm = new Int16Array(part.length);
@@ -557,7 +562,7 @@ function renderCut(views) {
     const bytes = new Uint8Array(pcm.buffer); let text = '';
     for (let i = 0; i < bytes.length; i += 32768) text += String.fromCharCode.apply(null, bytes.subarray(i, i + 32768));
     $('#cutOk').disabled = true;
-    soundJob(async () => { const s = await api('soundPut', c.slot, c.file.replace(/\.[^.]+$/, ''), btoa(text)); SND.cut = null; return s; }, '存好了，记得写进键盘');
+    Promise.resolve(c.use.save(c.file.replace(/\.[^.]+$/, ''), btoa(text))).then(() => { if (SND.cut === c) SND.cut = null; }, e => { toast(e.message || '没存上', true); $('#cutOk').disabled = false; });
   };
   paint();
 }
@@ -681,6 +686,8 @@ function onEvent(kind, json) {
   if (kind === 'history' || (kind === 'switch' && p.state === 'done') || (kind === 'session' && ['done', 'warn', 'cancelled', 'error'].includes(p.state))) { refreshToday(); if (current === 'tapes') TAPES.load(); }
   else if (kind === 'engine') { S.engine = p; renderTop(); if (current === 'today') renderToday(); }
   else if (kind === 'meeting') { S.meeting = p; renderTop(); if (current === 'live') renderLive(); if (p.error) toast(p.error, true); }
+  else if (kind === 'pad') onPadEvent(p);
+  else if (kind === 'play') onPlayEvent(p);
   else if (kind === 'sound') { SND.state = p; if (current === 'pads' && !SND.cut) renderPads(); }
   else if (kind === 'sound_progress') { if (SND.state) SND.state.job = p; const n = $('#sndNote'); if (n) n.textContent = soundNote(p); }
   else if (kind === 'meeting_level') { const l = $('#lv'); if (l) l.style.width = Math.round(Math.min(1, p.v * 1.6) * 100) + '%'; }
@@ -688,14 +695,16 @@ function onEvent(kind, json) {
   else if (kind === 'settings') { S.settings = p; }
   else if (kind === 'battery') { S.kb.battery = p; renderTop(); }
   else if (kind === 'link') { S.kb.link = p.state; renderTop(); }
-  else if (kind === 'nav') { showTab(p.page); }
+  else if (kind === 'nav') { if (B.on) { current = p.page; setMode(false); } else showTab(p.page); }
 }
 
 function boot() {
+  wireBeats();
   api('boot').then(b => {
     Object.assign(S, {settings: b.settings, flows: b.flows, editPrompt: b.edit_prompt, today: b.today, meeting: b.meeting,
       engine: b.engine, kb: b.keyboard, devices: b.devices, catalog: b.catalog, terminals: b.terminals, version: b.version});
     renderTop(); showTab(b.nav || current); decorate(document);
+    if (b.play && b.play.on) setMode(true);
   }).catch(e => toast('启动失败：' + e.message, true));
 }
 if (window.qt && window.qt.webChannelTransport) {

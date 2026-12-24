@@ -1,0 +1,199 @@
+"""娱乐模式: the store, and the keyboard's temporary key map."""
+import base64
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+import beats
+import padmap
+import services
+from test_services import FakeDeps, Recorder
+
+MINE = b'{"mine":1}'
+
+
+def pcm(samples):
+    return base64.b64encode(b"\1\0" * samples).decode()
+
+
+class StoreTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.store = beats.Store(self.dir.name)
+
+    def again(self):
+        return beats.Store(self.dir.name)
+
+    def test_setup_survives(self):
+        self.assertIsNone(self.store.state()["setup"])
+        self.store.save({"kit": "street", "名": "字"})
+        self.assertEqual(self.again().state()["setup"], {"kit": "street", "名": "字"})
+        for bad in ({"x": "y" * 200_000}, [1]):
+            with self.assertRaises(beats.BeatsError):
+                self.store.save(bad)
+        (Path(self.dir.name) / "setup.json").write_text("{broken")
+        self.assertIsNone(self.again().state()["setup"])
+
+    def test_samples(self):
+        key = self.store.add("踢鼓", pcm(4800))
+        self.assertEqual(self.again().samples, {key: {"name": "踢鼓", "ms": 100}})
+        self.assertEqual(self.again().read(key), pcm(4800))
+        self.store.remove(key)
+        self.assertEqual(self.again().samples, {})
+        self.assertFalse(list(Path(self.dir.name).glob("*.pcm")))
+        for bad in ("***", "", pcm(10), pcm(48000 * 30 + 1), base64.b64encode(b"1" * 4801).decode()):
+            with self.assertRaises(beats.BeatsError):
+                self.store.add("x", bad)
+        for bad in (key, "../setup", ""):
+            with self.assertRaises(beats.BeatsError):
+                self.store.read(bad)
+
+    def test_limit(self):
+        for _ in range(beats.MAX_SAMPLES):
+            self.store.add("x", pcm(480))
+        with self.assertRaises(beats.BeatsError):
+            self.store.add("x", pcm(480))
+
+    def test_key_codes_match_the_map(self):
+        sent = [v["hotkey"] for v in beats.PADS.values()] + [beats.KNOB[k]["hotkey"] for k in ("left", "right", "press")]
+        self.assertEqual([padmap.TRIGGER_KEYS[k] for k in sent], list(beats.KEYS))
+
+
+class Keyboard(FakeDeps):
+    """A keyboard whose key map stays while programs come and go."""
+    def __init__(self):
+        super().__init__()
+        self.map, self.plugged, self.fail, self.writes = MINE, True, None, 0
+
+    def usb_keyboards(self): return [{"path": b"x"}] if self.plugged else []
+    def kb_export(self, path): return self.map, "windows", False
+    def kb_backup(self, data): pass
+    def decode_keys(self, data): return []
+    def kb_patch(self, data, edits): return json.dumps([data.decode(), sorted(map(str, edits))]).encode()
+
+    def kb_write(self, path, baseline, data):
+        self.writes += 1
+        if baseline[0] != self.map:
+            raise ValueError("changed")
+        if self.fail == "before":
+            raise OSError("unplugged")
+        self.map = data
+        if self.fail == "after":
+            raise TimeoutError("no answer")
+
+
+class PlayTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.deps = Keyboard()
+        self.studio = self.launch()
+
+    def launch(self):
+        studio = services.Studio(Recorder(), self.deps, data_dir=self.dir.name)
+        self.addCleanup(studio.history.close)
+        return studio
+
+    def replug(self, studio):
+        studio.play_retry = True
+        studio._play_keys()
+
+    def test_there_and_back(self):
+        state = self.studio.set_play(True)
+        self.assertEqual((state["on"], state["keys"], state["note"]), (True, "all", ""))
+        self.assertIn("knob", self.deps.map.decode())
+        self.studio._play_keys()
+        self.assertEqual(self.deps.writes, 1)
+        state = self.studio.set_play(False)
+        self.assertEqual((state["on"], state["keys"], state["waiting"]), (False, "off", False))
+        self.assertEqual(self.deps.map, MINE)
+
+    def test_old_firmware_keeps_its_knob(self):
+        self.deps.studio_fw = False
+        self.assertEqual(self.studio.set_play(True)["keys"], "pads")
+        self.assertNotIn("knob", self.deps.map.decode())
+
+    def test_quitting_restores(self):
+        self.studio.set_play(True)
+        self.studio.close()
+        self.assertEqual(self.deps.map, MINE)
+
+    def test_crash_then_work(self):
+        self.studio.set_play(True)
+        after = self.launch()
+        self.assertTrue(after.play_state()["waiting"])
+        after._play_keys()
+        self.assertEqual(self.deps.map, MINE)
+        self.assertFalse(after.play_state()["waiting"])
+
+    def test_crash_then_play_keeps_the_original(self):
+        self.studio.set_play(True)
+        after = self.launch()
+        after.set_play(True)
+        self.assertEqual(self.deps.writes, 1)
+        after.set_play(False)
+        self.assertEqual(self.deps.map, MINE)
+
+    def test_unplugged_on_exit(self):
+        self.studio.set_play(True)
+        self.deps.plugged = False
+        self.assertTrue(self.studio.set_play(False)["waiting"])
+        self.deps.plugged = True
+        self.replug(self.studio)
+        self.assertEqual(self.deps.map, MINE)
+
+    def test_without_keyboard_then_plugged(self):
+        self.deps.plugged = False
+        state = self.studio.set_play(True)
+        self.assertTrue(state["on"] and state["note"])
+        self.deps.plugged = True
+        self.replug(self.studio)
+        self.assertEqual(self.studio.play_state()["keys"], "all")
+
+    def test_someone_else_changed_the_keys(self):
+        self.studio.set_play(True)
+        self.deps.map = b"theirs"
+        self.studio.set_play(False)
+        self.assertEqual(self.deps.map, b"theirs")
+        self.assertFalse(self.studio.play_state()["waiting"])
+
+    def test_failed_write(self):
+        self.deps.fail = "before"
+        state = self.studio.set_play(True)
+        self.assertEqual((state["on"], state["keys"]), (True, "off"))
+        self.assertTrue(state["note"])
+        self.assertIsNone(self.studio.beats.borrowed())
+        self.studio._play_keys()
+        self.assertEqual(self.deps.writes, 1)  # not again until it is plugged in again
+
+    def test_write_without_an_answer_is_still_undone(self):
+        self.deps.fail = "after"
+        self.studio.set_play(True)
+        self.deps.fail = None
+        self.studio.set_play(False)
+        self.assertEqual(self.deps.map, MINE)
+
+    def test_reading_the_keyboard_never_shows_play_keys(self):
+        self.studio.set_play(True)
+        with self.assertRaises(services.StudioError):
+            self.studio.keyboard_read()
+        after = self.launch()
+        after.keyboard_read()
+        self.assertEqual(after.kb["baseline"][0], MINE)
+        self.studio.set_play(True)
+        self.deps.fail = "before"
+        with self.assertRaises(services.StudioError):
+            self.launch().keyboard_read()
+
+    def test_refused_while_dictating(self):
+        self.studio.session = object()
+        with self.assertRaises(services.StudioError):
+            self.studio.set_play(True)
+        self.studio.session = None
+        self.assertEqual(self.deps.map, MINE)
+
+
+if __name__ == "__main__":
+    unittest.main()
