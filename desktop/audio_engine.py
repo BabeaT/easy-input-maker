@@ -20,6 +20,27 @@ def wasapi_devices():
             if sd.query_hostapis(d["hostapi"])["name"] == "Windows WASAPI"]
 
 
+VIRTUAL = ("cable output", "voicemeeter", "virtual")
+# Opening the microphone of a Bluetooth speaker switches it to call quality.
+HANDS_FREE = ("hands-free", "handsfree", "免提", "ag audio")
+
+
+def default_microphone():
+    """The Windows default microphone, or the first real one. None if absent."""
+    devices = [(i, d) for i, d in wasapi_devices() if d["max_input_channels"]]
+    names = [d["name"] for _, d in devices]
+
+    def usable(name):
+        low = name.lower()
+        return names.count(name) == 1 and not any(w in low for w in VIRTUAL + HANDS_FREE)
+    api = next((a for a in sd.query_hostapis() if a["name"] == "Windows WASAPI"), None)
+    preferred = api["default_input_device"] if api else -1
+    for i, d in devices:
+        if i == preferred and usable(d["name"]):
+            return d["name"]
+    return next((n for n in names if usable(n)), None)
+
+
 def select_device(devices, name, output=False):
     if output and not name.lower().startswith("cable input (vb-audio"):
         raise ValueError("只允许输出到 VB-CABLE")
@@ -174,7 +195,8 @@ def _capture(name, stop, options, meter, meeting, on_air, gate=None, taps=None):
         processor = Enhance(options["ns"], options["agc"], options["echo"], options["delay"])
     except Exception as exc:
         raise wireless.AudioError("降噪或增益初始化失败，请检查音频增强设置") from exc
-    fifo = Queue(60)
+    # A key-press pre-roll arrives as one burst, much faster than real time.
+    fifo = Queue(1500 if ble else 60)
     incoming = InputBuffer(fifo)
     shared = sd.WasapiSettings(auto_convert=True)
     with ExitStack() as stack:
@@ -188,7 +210,9 @@ def _capture(name, stop, options, meter, meeting, on_air, gate=None, taps=None):
 
         errors = []
         if ble:
-            errors = stack.enter_context(wireless.stream(fifo))
+            link = options.get("link")
+            errors = stack.enter_context(link.stream(fifo, bool(options.get("preroll"))) if link
+                                         else wireless.stream(fifo))
         else:
             stack.enter_context(sd.InputStream(device=mic, channels=1, samplerate=RATE,
                 blocksize=FRAME, dtype="float32", callback=incoming.read, extra_settings=shared))
@@ -205,7 +229,8 @@ def _capture(name, stop, options, meter, meeting, on_air, gate=None, taps=None):
                         raise wireless.AudioError("等待键盘蓝牙音频超时") from None
                     raise wireless.AudioError("所选麦克风没有返回声音") from None
                 continue
-            deadline = time.monotonic() + 2
+            # The Bluetooth link resumes by itself and reports when it gives up.
+            deadline = time.monotonic() + (15 if ble and options.get("link") else 2)
             try: ref = refs.get_nowait() if refs is not None else None
             except Empty: ref = None
             try:

@@ -37,10 +37,11 @@ class FakeDeps:
         self.insert_result = insert_result
         self.load_delay = load_delay
         self.inserted, self.cues, self.clip = [], [], None
+        self.lights, self.scrolled, self.replaced, self.wireless, self.docs = [], [], [], False, None
         self.capture_started = threading.Event()
         self.selection = "原来的句子"
 
-    def recognizer(self):
+    def recognizer(self, language="auto"):
         time.sleep(self.load_delay)
         return self.engine
 
@@ -60,12 +61,27 @@ class FakeDeps:
             time.sleep(0.01)
             yield out
 
-    def default_source(self): return "EasyInput AI Microphone"
+    def default_source(self, from_pad=False): return "EasyInput AI Microphone"
+    def is_wireless(self, source): return self.wireless
+    def light(self, payload): self.lights.append(payload[1])
+    def battery(self, path=None): return None
+    def keep_link(self, on): self.kept = on
+    def link_state(self): return "off"
+    def close(self): pass
+    def blocked(self, target): return False
+    def scroll(self, step, horizontal): self.scrolled.append(step)
+    def decode_knob(self, data): return "scroll"
+    def reveal(self, path): self.revealed = path
+    def documents(self): return self.docs
+
+    def replace_last(self, text, target, mode):
+        self.replaced.append(text)
+        return "pasted"
     def default_cable(self): return "CABLE Input (VB-Audio Virtual Cable)"
     def foreground(self): return {"hwnd": 1, "title": "文档"}
     def label(self, target): return (target or {}).get("title", "")
     def cue(self, name): self.cues.append(name)
-    def copy_selection(self): return self.selection
+    def copy_selection(self, target=None): return self.selection
     def read_key(self, url): return self.key
     def write_key(self, url, key): self.key = key
     def set_autostart(self, on): self.autostart = on
@@ -153,6 +169,7 @@ class StudioLoopTests(unittest.TestCase):
 
     def test_ai_failure_falls_back_to_raw_with_warning(self):
         self.studio = self.make(ai=None)
+        self.studio.cfg["local_max_chars"] = 0
         self.studio.start()
         self.run_session("voice")
         self.assertEqual(self.deps.inserted, ["大家好，今天聊聊语音键盘"])

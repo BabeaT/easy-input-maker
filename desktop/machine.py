@@ -7,7 +7,7 @@ Modes
 - toggle: one press starts, the next press stops.
 
 Every method returns a list of commands for the caller to execute:
-("start", action), ("latched",), ("stop",), ("cancel",).
+("start", action), ("latched",), ("stop",), ("cancel",), ("pause",), ("resume",).
 """
 
 SMART, HOLD, TOGGLE = "smart", "hold", "toggle"
@@ -23,6 +23,7 @@ class DictationMachine:
         self.state = "idle"
         self.action = None
         self.latched = False
+        self.paused = False
         self.pressed_at = 0
         self.down = set()
 
@@ -43,7 +44,7 @@ class DictationMachine:
         if self.state == "idle":
             self.state = "recording"
             self.action = action
-            self.latched = False
+            self.latched = self.paused = False
             self.pressed_at = now_ms
             return [("start", action)]
         if self.state == "recording" and (self.latched or self.mode == TOGGLE):
@@ -74,6 +75,17 @@ class DictationMachine:
         self.state = "processing"
         return [("stop",)]
 
+    def toggle_pause(self):
+        """Pausing also frees the user's finger: a held recording is latched."""
+        if self.state != "recording":
+            return []
+        self.paused = not self.paused
+        out = [("pause",) if self.paused else ("resume",)]
+        if not self.latched:
+            self.latched = True
+            out.insert(0, ("latched",))
+        return out
+
     def cancel(self):
         if self.state != "recording":
             return []
@@ -82,6 +94,7 @@ class DictationMachine:
 
     def finished(self):
         """The session has fully ended (inserted, failed or cancelled)."""
+        self.paused = False
         self.state = "idle"
         self.action = None
         self.latched = False

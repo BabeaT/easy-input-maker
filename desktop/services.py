@@ -12,12 +12,27 @@ from datetime import date
 
 import numpy as np
 
+import apps
+import exporter
 import flows
 import padmap
+import segmenter
+import terms
 import voice_core as core
 from history import History
+from lights import Lights
 
 RATE = 16000
+LANGUAGES = ("auto", "zh", "en", "yue", "ja", "ko")
+FLOW_ORDER = tuple(flows.FLOWS)
+WAKING_S = 0.6          # wireless and still no sound: say that the keyboard is waking up
+GAP_S = 1.2             # sound stopped half way: say that it is reconnecting
+SWITCH_S = 60           # how long the knob can still swap the text just pasted
+SETTLE_S = 0.6          # wait for the knob to stop before calling the AI
+BATTERY_S = 300
+PAUSE_LIMIT_S = 600
+LOW_BATTERY = 15
+LOAD_RETRY_S = (2, 5)
 
 
 class StudioError(Exception):
@@ -62,6 +77,18 @@ class Prefetch:
             yield item
 
 
+def to_pcm(samples):
+    return (np.clip(samples, -1, 1) * 32767).astype("<i2").tobytes()
+
+
+def from_pcm(data):
+    return np.frombuffer(data, "<i2").astype(np.float32) / 32768
+
+
+class Skipped(Exception):
+    """The user pressed Esc while the AI was writing."""
+
+
 class Session:
     def __init__(self, action, flow, target):
         self.action = action
@@ -73,6 +100,17 @@ class Session:
         self.stopped_at = None
         self.selection = None
         self.selection_done = threading.Event()
+        self.phase = "rec"                  # rec / text / ai / insert
+        self.skip_ai = threading.Event()
+        self.paste = "paste"
+        self.wireless = False
+        self.from_pad = False
+        self.paused = False
+        self.paused_at = 0.0
+        self.pause_marks = 0                # silences still to be inserted
+        self.last_sound = None              # when the last chunk arrived
+        self.tape = None                    # history.Recording once sound arrives
+        self.seconds = 0.0
 
 
 class Meeting:
@@ -97,7 +135,7 @@ class Meeting:
             return
         s = self.studio
         source = s.source()
-        opts = s.audio_options()
+        opts = s.audio_options(meeting=True)
         if not opts.get("cable"):
             raise StudioError("没找到 VB-CABLE，请先安装并在 LIVE 页选择 CABLE Input")
         self.stop_event = threading.Event()
@@ -159,7 +197,7 @@ class Meeting:
 
 class Studio:
     def __init__(self, emit, deps, data_dir=None):
-        self.emit = emit
+        self._emit = emit
         self.deps = deps
         self.cfg = core.settings()
         self.history = History(data_dir or core.DATA, audio_hours=24)
@@ -168,8 +206,26 @@ class Studio:
         self.engine_ready = threading.Event()
         self.session = None
         self.meeting = Meeting(self)
-        self.kb = dict(path=None, baseline=None, keys=None, platform=None, usb=0, busy=False)
+        self.kb = dict(path=None, baseline=None, keys=None, platform=None, usb=0, busy=False, knob=None)
         self.closed = threading.Event()
+        self.lights = Lights(deps.light, lambda: self.cfg.get("lights", True))
+        self.battery = dict(percent=None, usb=False, low=False)
+        self.battery_due = 0.0
+        self.typed_at = lambda: 0.0     # last key press for other programs; set by the UI layer
+        self.last_insert = None         # what the knob may still swap
+        self.switch_turn = 0
+        self.typing = threading.Lock()  # one writer to the clipboard and keyboard
+        self.warned_admin = set()
+
+    LOOK = {"rec": "rec", "busy": "busy", "done": "done", "warn": "warn", "error": "error",
+            "cancelled": "off", "empty": "off"}
+
+    def emit(self, kind, payload):
+        if kind == "session":
+            look = self.LOOK.get(payload.get("state"))
+            if look:
+                self.lights.show("pause" if look == "rec" and payload.get("paused") else look)
+        self._emit(kind, payload)
 
     # ---------- lifecycle ----------
     def start(self):
@@ -187,22 +243,57 @@ class Studio:
         self.meeting.stop()
         if self.session:
             self.cancel()
+        self.lights.close()
+        self.deps.close()
+
+    def reload_engine(self):
+        """The button in the UI. Harmless while a load is already running."""
+        if self.engine_ready.is_set() and self.engine is None:
+            self._start_engine()
+        return self.engine_status()
 
     def _load_engine(self):
-        try:
-            rec = self.deps.recognizer()
+        for wait in LOAD_RETRY_S + (None,):
             try:
-                rec.warm()
-            except Exception:
-                pass
-            self.engine = rec
-            self.engine_state, self.engine_msg = "ready", rec.notice or ""
-        except Exception as exc:
-            self.engine_state = "error"
-            self.engine_msg = self.deps.message(exc, "模型加载失败，请运行 setup-models.ps1")
-        finally:
-            self.engine_ready.set()
+                rec = self.deps.recognizer(self.cfg.get("asr_language") or "auto")
+                try:
+                    rec.warm()
+                except Exception:
+                    pass
+                self.engine = rec
+                self.engine_state, self.engine_msg = "ready", rec.notice or ""
+                break
+            except Exception as exc:
+                self.engine_state = "error"
+                self.engine_msg = self.deps.message(exc, "模型加载失败，请运行 setup-models.ps1")
+            # A virus scanner or a full memory often clears up in seconds.
+            if wait is None or self.closed.wait(wait):
+                break
+            self.engine_state = "loading"
             self.emit("engine", self.engine_status())
+        self.engine_ready.set()
+        self.emit("engine", self.engine_status())
+        if self.engine is not None:
+            self._recover()
+
+    def _recover(self):
+        """Finish recordings that a crash or power loss interrupted."""
+        saved, self.history.recovered = self.history.recovered, []
+        for entry_id in saved:
+            while self.session and not self.closed.is_set():
+                self.closed.wait(0.5)
+            if self.closed.is_set():
+                return
+            try:
+                pcm = self.history.read_pcm(entry_id)
+                text = segmenter.transcribe_samples(self.engine, from_pcm(pcm)) if pcm else ""
+                if text:
+                    self.history.recovered_text(entry_id, self._spell(text))
+            except Exception:
+                pass  # the audio and the checkpointed text are still there
+        if saved:
+            self.emit("toast", {"msg": f"上次意外退出，找回了 {len(saved)} 段录音，在 TAPES 里", "kind": "warn"})
+            self.emit("history", {})
 
     def _housekeeping(self):
         while not self.closed.is_set():
@@ -215,11 +306,46 @@ class Studio:
                 if n != self.kb["usb"]:
                     self.kb["usb"] = n
                     if not n:
-                        self.kb.update(path=None, baseline=None, keys=None)
+                        self.kb.update(path=None, baseline=None, keys=None, knob=None)
+                    self.battery_due = 0.0
                     self.emit("keyboard", self.keyboard_state())
+                self.deps.keep_link(n == 0 and bool(self.cfg.get("ble_keepalive", True)))
             except Exception:
                 pass
+            for job in (self._poll_battery, self._warn_admin):
+                try:
+                    job()
+                except Exception:
+                    pass
             self.closed.wait(4)
+
+    def _poll_battery(self):
+        if time.monotonic() < self.battery_due or self.session or self.kb["busy"]:
+            return
+        usb = self.deps.usb_keyboards()
+        if len(usb) > 1:
+            return
+        percent = self.deps.battery(usb[0]["path"] if usb else None)
+        # Nothing to ask yet (still connecting): look again soon.
+        self.battery_due = time.monotonic() + (BATTERY_S if percent is not None else 20)
+        old = self.battery
+        low = not usb and percent is not None and (percent <= LOW_BATTERY or old["low"] and percent <= LOW_BATTERY + 5)
+        self.battery = dict(percent=percent, usb=bool(usb), low=low)
+        if self.battery != old:
+            self.emit("battery", self.battery)
+        if low and not old["low"]:
+            self.emit("toast", {"msg": f"键盘电量只剩 {percent}%，记得充电", "kind": "battery"})
+
+    def _warn_admin(self):
+        """Our key hook hears nothing while an administrator window is in
+        front, so a silent PAD needs an explanation. Once per program."""
+        target = self.deps.foreground()
+        if target and self.deps.blocked(target):
+            exe = target.get("exe") or "这个窗口"
+            if exe not in self.warned_admin:
+                self.warned_admin.add(exe)
+                self.emit("toast", {"msg": f"{exe} 是管理员身份，在它前面按 PAD 没有反应。"
+                                           "要在里面用，请右键用管理员身份打开 BabeaT Studio", "kind": "admin"})
 
     def engine_status(self):
         return dict(state=self.engine_state, msg=self.engine_msg)
@@ -228,21 +354,25 @@ class Studio:
     def triggers(self):
         return padmap.DEFAULT_TRIGGERS | {k: v for k, v in (self.cfg.get("triggers") or {}).items()}
 
-    def source(self):
-        name = self.cfg.get("device") or self.deps.default_source()
+    def source(self, from_pad=False):
+        name = self.cfg.get("device") or self.deps.default_source(from_pad)
         if not name:
             raise StudioError("没有找到麦克风，请在 RULES 页选择")
         return name
 
-    def audio_options(self):
+    def audio_options(self, meeting=False):
         c = self.cfg
-        return dict(ns=int(c.get("ns", 2)), agc=bool(c.get("agc", True)), echo=bool(c.get("echo", False)),
+        # Meeting software cleans the sound again, so it gets its own, lighter settings.
+        ns, agc = (c.get("meeting_ns", 1), c.get("meeting_agc", False)) if meeting else (c.get("ns", 2), c.get("agc", True))
+        return dict(ns=int(ns), agc=bool(agc), echo=bool(c.get("echo", False)),
                     delay=int(c.get("delay", 100)), cable=c.get("cable") or self.deps.default_cable() or "")
 
     def set_setting(self, key, value):
         allowed = {"trigger_mode", "default_flow", "triggers", "paste_mode", "auto_enter", "sounds",
                    "autostart", "max_minutes", "meeting_mute_on_dictation", "device", "cable", "ns",
-                   "agc", "echo", "delay", "rules", "ai_url", "ai_model", "prompts", "onboarded"}
+                   "agc", "echo", "delay", "rules", "ai_url", "ai_model", "prompts", "onboarded",
+                   "terms", "local_max_chars", "asr_language", "apps", "lights", "ble_keepalive",
+                   "meeting_ns", "meeting_agc"}
         if key not in allowed:
             raise StudioError("未知设置")
         if key == "rules":
@@ -253,16 +383,68 @@ class Studio:
             for flow, text in (value or {}).items():
                 if text and "{{voice}}" not in text:
                     raise StudioError("提示词必须包含 {{voice}}")
+        if key == "terms":
+            words = terms.parse(value)
+            if len(words) > 500 or any(len(w) > 40 for w in words):
+                raise StudioError("词库最多 500 个词，每个不超过 40 个字")
+            value = "\n".join(words)
+        if key == "local_max_chars":
+            value = max(0, min(500, int(value)))
+        if key == "asr_language" and value not in LANGUAGES:
+            raise StudioError("未知识别语言")
+        if key == "apps":
+            value = self._clean_apps(value)
         if key == "autostart":
             self.deps.set_autostart(bool(value))
         self.cfg[key] = value
         core.save(self.cfg)
+        if key == "asr_language" and self.engine is not None:
+            threading.Thread(target=self._change_language, args=(value,), daemon=True).start()
+        if key == "lights" and not value:
+            self.lights.q.put("off")
         self.emit("settings", self.public_settings())
+
+    @staticmethod
+    def _clean_apps(value):
+        out = {}
+        for exe, own in (value or {}).items():
+            flow, paste = own.get("flow") or None, own.get("paste") or None
+            if (flow and flow not in flows.FLOWS) or (paste and paste not in apps.PASTE_MODES):
+                raise StudioError("应用规则无效")
+            if flow or paste:
+                out[exe.lower()] = dict(flow=flow, paste=paste)
+        return out
+
+    def _change_language(self, language):
+        try:
+            self.engine.set_language(language)
+        except Exception as exc:
+            self.emit("toast", {"msg": self.deps.message(exc, "识别语言没换成，重启 Studio 再试"), "kind": "warn"})
+
+    def compare_language(self, entry_id):
+        """The same recording in several languages, so the user can choose."""
+        pcm = self.history.read_pcm(entry_id)
+        if not pcm:
+            raise StudioError("录音已消磁（只保留 1 天）")
+        if self.engine is None or self.engine.final is None:
+            raise StudioError("整句识别模型还没准备好")
+        sample = from_pcm(pcm)[:60 * RATE]
+        return [dict(language=k, text=v) for k, v in self.engine.compare(sample, ("auto", "zh", "yue", "en"))]
+
+    def add_term(self, word):
+        word = " ".join((word or "").split())
+        if not word:
+            raise StudioError("先选中要加的词")
+        words = terms.parse(self.cfg.get("terms", ""))
+        if word not in words:
+            self.set_setting("terms", "\n".join(words + [word]))
+        return self.public_settings()
 
     def public_settings(self):
         keys = ("trigger_mode", "default_flow", "paste_mode", "auto_enter", "sounds", "autostart",
                 "max_minutes", "meeting_mute_on_dictation", "device", "cable", "ns", "agc", "echo",
-                "delay", "rules", "prompts", "onboarded")
+                "delay", "rules", "prompts", "onboarded", "terms", "local_max_chars", "asr_language",
+                "apps", "recent_apps", "lights", "ble_keepalive", "meeting_ns", "meeting_agc")
         out = {k: self.cfg.get(k) for k in keys}
         out["triggers"] = self.triggers()
         out["ai_url"] = self.cfg.get("ai_url") or flows.DEFAULT_URL
@@ -278,134 +460,376 @@ class Studio:
         self.emit("settings", self.public_settings())
 
     # ---------- dictation ----------
-    def start_session(self, action):
+    def start_session(self, action, from_pad=False):
         if self.session:
             return
         if self.engine_ready.is_set() and self.engine is None:
             self._start_engine()
-        flow = {"bars": "bars", "edit": "edit"}.get(action, self.cfg.get("default_flow") or "clean")
-        s = Session(action, flow, self.deps.foreground())
+        target = self.deps.foreground()
+        exe = (target or {}).get("exe", "")
+        rule = apps.rule(self.cfg, exe)
+        flow = {"bars": "bars", "edit": "edit"}.get(action) or rule["flow"] or self.cfg.get("default_flow") or "clean"
+        s = Session(action, flow, target)
+        s.paste, s.from_pad = rule["paste"], from_pad
         self.session = s
-        if self.cfg.get("sounds", True):
+        self.switch_turn += 1  # a waiting version swap must not paste into this
+        self.last_insert = None
+        # The sound would be heard by the others in a meeting.
+        if self.cfg.get("sounds", True) and not self.meeting.running:
             self.deps.cue("kick")
         if action == "edit":
             def grab():
                 try:
-                    s.selection = self.deps.copy_selection()
+                    with self.typing:
+                        s.selection = self.deps.copy_selection(target)
+                except Exception:
+                    pass
                 finally:
                     s.selection_done.set()
             threading.Thread(target=grab, daemon=True).start()
         else:
             s.selection_done.set()
-        self.emit("session", dict(state="rec", flow=flow, tag=flows.FLOWS.get(flow, {}).get("tag", "EDIT"),
-                                  app=self.deps.label(s.target)))
+        self._show_recording(s)
         threading.Thread(target=self._run, args=(s,), name="studio-session", daemon=True).start()
+
+    def _show_recording(self, s):
+        self.emit("session", dict(state="rec", flow=s.flow, tag=flows.FLOWS.get(s.flow, {}).get("tag", "EDIT"),
+                                  app=self.deps.label(s.target), paused=s.paused))
 
     def stop_session(self):
         s = self.session
         if s and not s.stop.is_set():
             s.stopped_at = time.monotonic()
             s.stop.set()
-            if self.cfg.get("sounds", True):
+            if self.cfg.get("sounds", True) and not self.meeting.running:
                 self.deps.cue("snare")
 
     def cancel(self):
+        """Esc. While the AI is writing it means "just give me my words"."""
+        s = self.session
+        if not s or s.phase == "insert":
+            return
+        if s.phase == "ai":
+            s.skip_ai.set()
+            return
+        s.cancelled = True
+        s.stopped_at = time.monotonic()
+        s.stop.set()
+
+    def pause(self, on):
+        s = self.session
+        if s and s.phase == "rec" and s.paused != on:
+            s.paused, s.paused_at = on, time.monotonic()
+            if not on:
+                s.pause_marks += 1
+            self._show_recording(s)
+
+    # ---------- knob ----------
+    def turn(self, step):
+        """While recording: choose the flow. Just after a paste: swap the text
+        for another flow's version. Otherwise the knob scrolls as usual."""
         s = self.session
         if s:
-            s.cancelled = True
-            s.stopped_at = time.monotonic()
-            s.stop.set()
+            if s.phase == "rec" and s.action != "edit":
+                i = FLOW_ORDER.index(s.flow) if s.flow in FLOW_ORDER else 0
+                s.flow = FLOW_ORDER[(i + step) % len(FLOW_ORDER)]
+                self._show_recording(s)
+            return
+        last = self.last_insert
+        if last and self._can_switch(last):
+            i = FLOW_ORDER.index(last["want"])
+            last["want"] = FLOW_ORDER[(i + step) % len(FLOW_ORDER)]
+            self.switch_turn += 1
+            self.emit("switch", dict(state="choose", flow=last["want"]))
+            threading.Thread(target=self._switch, args=(last, self.switch_turn), daemon=True).start()
+            return
+        try:
+            self.deps.scroll(step, False)
+        except Exception:
+            pass
 
-    def _chunks(self, s):
+    def _can_switch(self, last):
+        now = self.deps.foreground()
+        return (time.monotonic() - last["at"] < SWITCH_S and self.typed_at() < last["at"]
+                and bool(now) and now["hwnd"] == last["target"]["hwnd"])
+
+    def _switch(self, last, turn):
+        time.sleep(SETTLE_S)
+        if turn != self.switch_turn:
+            return
+        flow = last["want"]
+        if flow == last["shown"]:
+            self.emit("switch", dict(state="done", flow=flow))
+            return
+        if flow not in last["versions"]:
+            self.emit("switch", dict(state="busy", flow=flow))
+            text, warn = self._apply_flow(flow, last["raw"])
+            if warn or text is None:
+                last["want"] = last["shown"]
+                if turn == self.switch_turn:
+                    self.emit("switch", dict(state="failed", flow=last["shown"], msg="AI 没响应，还是原来那一版"))
+                return
+            last["versions"][flow] = text
+        with self.typing:
+            # The user may have started typing or talking while the AI wrote.
+            if turn != self.switch_turn or self.session:
+                return
+            if not self._can_switch(last):
+                self.emit("switch", dict(state="failed", flow=last["shown"], msg="你已经接着写了，没有替换"))
+                self.last_insert = None
+                return
+            try:
+                result = self.deps.replace_last(last["versions"][flow], last["target"], last["paste"])
+            except Exception:
+                result = "failed"
+        if result != "pasted":
+            self.last_insert = None
+            self.emit("switch", dict(state="failed", flow=flow, msg="没有替换成功，文字在 TAPES 里"))
+            return
+        last["shown"], last["at"] = flow, time.monotonic()
+        self.history.update_text(last["id"], last["versions"][flow], flow)
+        self.emit("switch", dict(state="done", flow=flow))
+
+    # ---------- one session ----------
+    def _sound(self, s):
+        """Raw 100 ms chunks from the microphone or the running meeting."""
         if self.meeting.running:
-            return Prefetch(self.meeting.tap(s.stop))
-        return Prefetch(self.deps.capture(self.source(), s.stop, self.audio_options(),
-                                          lambda v: self.emit("level", {"v": min(1.0, v)})))
+            return self.meeting.tap(s.stop)
+        source = self.source(s.from_pad)
+        s.wireless = self.deps.is_wireless(source)
+        options = dict(self.audio_options(), preroll=s.from_pad and s.wireless)
+        return self.deps.capture(source, s.stop, options,
+                                 lambda v: self.emit("level", {"v": 0.0 if s.paused else min(1.0, v)}))
+
+    def _record(self, s, chunks):
+        """Runs on the capture thread: every chunk is on disk before anything
+        else happens to it, so neither a crash nor a slow model can lose it."""
+        limit = max(1, int(self.cfg.get("max_minutes") or 30)) * 60
+        broken = False
+        for c in chunks:
+            s.last_sound = time.monotonic()
+            if s.paused:
+                if s.last_sound - s.paused_at > PAUSE_LIMIT_S and not s.stop.is_set():
+                    s.stopped_at = time.monotonic()  # forgotten: do not keep the microphone open
+                    s.stop.set()
+                continue
+            if s.pause_marks:
+                s.pause_marks = 0
+                c = np.concatenate((np.zeros(int(RATE * 0.4), dtype=np.float32), c))
+            s.seconds += len(c) / RATE
+            if not broken:
+                try:
+                    if s.tape is None:
+                        s.tape = self.history.begin(app=self.deps.label(s.target), flow=s.flow)
+                    s.tape.write(to_pcm(c))
+                except Exception:
+                    broken = True  # a full disk must not stop the dictation
+            if s.seconds > limit and not s.stop.is_set():
+                self.emit("limit", {})
+                s.stopped_at = time.monotonic()
+                s.stop.set()
+            yield c
+
+    def _watch_sound(self, s):
+        """Tell the user when a wireless keyboard is still waking up."""
+        shown = False
+        while not s.stop.wait(0.1):
+            if not s.wireless:
+                continue
+            since = time.monotonic() - (s.last_sound or s.started)
+            waiting = since > (GAP_S if s.last_sound else WAKING_S)
+            if waiting != shown:
+                shown = waiting
+                self.emit("waking", dict(on=waiting, again=s.last_sound is not None))
+        if shown:
+            self.emit("waking", dict(on=False, again=False))
+
+    def _checkpoint(self, s, text):
+        try:
+            if s.tape:
+                s.tape.checkpoint(text)
+        except Exception:
+            pass
+
+    def _save(self, s, **fields):
+        """Close the entry. Returns its id, or None if it could not be saved."""
+        try:
+            if s.tape:
+                return s.tape.finish(flow=s.flow, **fields)
+            return self.history.add(app=self.deps.label(s.target), duration=s.seconds, flow=s.flow, **fields)
+        except Exception:
+            return None
+
+    def _spell(self, text):
+        try:
+            text = core.correct(text, self.cfg.get("rules", ""))
+        except ValueError:
+            pass
+        return terms.apply(text, terms.parse(self.cfg.get("terms", "")))
 
     def _run(self, s):
-        recorded = []
-        limit = max(1, int(self.cfg.get("max_minutes") or 30)) * 60
-
-        def tee(chunks):
-            for c in chunks:
-                recorded.append(c)
-                if time.monotonic() - s.started > limit and not s.stop.is_set():
-                    self.emit("limit", {})
-                    s.stopped_at = time.monotonic()
-                    s.stop.set()
-                yield c
-
+        chunks = None
+        heard = [""]
         try:
-            chunks = self._chunks(s)
+            threading.Thread(target=self._watch_sound, args=(s,), daemon=True).start()
+            chunks = Prefetch(self._record(s, self._sound(s)))
             if not self.engine_ready.wait(90) or self.engine is None:
-                s.stop.set()
                 raise StudioError(self.engine_msg or "识别模型还没准备好")
-            text = core.transcribe(self.engine, tee(chunks),
-                                   lambda p: self.emit("preview", {"text": p}) if p else None)
-            duration = sum(len(c) for c in recorded) / RATE
-            pcm = None
-            if recorded:
-                pcm = (np.clip(np.concatenate(recorded), -1, 1) * 32767).astype("<i2").tobytes()
+
+            def piece(text):
+                heard[0] = text
+                self._checkpoint(s, text)
+            text = core.transcribe(self.engine, chunks,
+                                   lambda p: self.emit("preview", {"text": p}) if p else None, piece)
+            s.phase = "text"
             if s.cancelled:
-                self.history.add(app=self.deps.label(s.target), duration=duration, flow=s.flow,
-                                 raw=text, text="", status="cancel", pcm=pcm)
+                self._save(s, raw=text, text="", status="cancel")
                 self.emit("session", dict(state="cancelled"))
                 return
-            try:
-                text = core.correct(text, self.cfg.get("rules", ""))
-            except ValueError:
-                pass
+            text = self._spell(text)
             if not text.strip():
+                if s.tape:
+                    s.tape.discard()
                 self.emit("session", dict(state="empty"))
                 return
+            self._checkpoint(s, text)
             out, warn = self._apply_flow(s.flow, text, s)
+            if s.cancelled:
+                self._save(s, raw=text, text="", status="cancel")
+                self.emit("session", dict(state="cancelled"))
+                return
+            if out is None:  # an edit that failed must not overwrite the selection
+                entry = self._save(s, raw=text, text="", status="failed")
+                self.emit("session", dict(state="warn", result="kept", chars=0, app=self.deps.label(s.target),
+                                          warn=warn, id=entry, latency_ms=None))
+                return
+            s.phase = "insert"
+            enter = bool(self.cfg.get("auto_enter"))
             try:
-                result = self.deps.insert(out, s.target, self.cfg.get("paste_mode", "paste"),
-                                          bool(self.cfg.get("auto_enter")))
+                with self.typing:
+                    result = self.deps.insert(out, s.target, s.paste, enter)
             except Exception:
                 result = "failed"  # keep the text in TAPES even if the clipboard misbehaves
             latency = int((time.monotonic() - (s.stopped_at or time.monotonic())) * 1000)
-            status = {"pasted": "done", "copied": "copied"}.get(result, "failed")
-            entry = self.history.add(app=self.deps.label(s.target), duration=duration, flow=s.flow,
-                                     raw=text, text=out, status=status, latency_ms=latency, pcm=pcm)
+            status = {"pasted": "done", "copied": "copied", "admin": "copied"}.get(result, "failed")
+            entry = self._save(s, raw=text, text=out, status=status, latency_ms=latency)
+            exe = (s.target or {}).get("exe", "")
+            if (result == "pasted" and entry and s.flow in FLOW_ORDER and s.paste == "paste" and not enter
+                    and exe not in apps.TERMINALS):
+                self.last_insert = dict(target=s.target, id=entry, raw=text, versions={s.flow: out}, shown=s.flow,
+                                        want=s.flow, paste=s.paste, at=time.monotonic())
             self.emit("session", dict(state="done" if result == "pasted" else "warn", result=result,
                                       chars=len("".join(out.split())), app=self.deps.label(s.target),
-                                      warn=warn, id=entry, latency_ms=latency))
+                                      warn=warn, id=entry, latency_ms=latency, switch=self.last_insert is not None))
+            self._remember_app(exe)
         except Exception as exc:
-            self.emit("session", dict(state="error", msg=self.deps.message(exc, "听写失败，请检查麦克风")))
+            s.stop.set()
+            if chunks:
+                chunks.thread.join(3)
+            msg = self.deps.message(exc, "听写失败，请检查麦克风")
+            if s.tape and s.seconds >= 0.5:
+                self._save(s, raw=heard[0], text=heard[0], status="failed")
+                msg += "。录音已存进 TAPES，可以重新识别"
+            elif s.tape:
+                s.tape.discard()
+            self.emit("session", dict(state="error", msg=msg))
         finally:
             s.stop.set()  # never leave the microphone open after an error
             self.session = None
             self.emit("session_end", {})
 
+    def _remember_app(self, exe):
+        recent = apps.remember(self.cfg.get("recent_apps") or [], exe)
+        if recent != self.cfg.get("recent_apps"):
+            self.cfg["recent_apps"] = recent
+            try:
+                core.save(self.cfg)
+            except OSError:
+                pass
+            self.emit("settings", self.public_settings())
+
     def _apply_flow(self, flow, raw, session=None):
-        """Returns (text, warning or None). Never raises for AI problems."""
+        """Returns (text, warning or None). Never raises for AI problems.
+        text is None when an edit failed and the selection must stay as it is."""
+        plain = flows.strip_fillers(raw) or raw
         if flow == "raw":
-            return flows.strip_fillers(raw) or raw, None
+            return plain, None
+        live = session is not None  # only a live dictation drives the capsule
+        prompts = self.cfg.get("prompts") or {}
+        if (live and flow == flows.LOCAL_FLOW and not prompts.get(flow)
+                and len("".join(plain.split())) <= int(self.cfg.get("local_max_chars", 30))):
+            return plain, None
         selection = None
         if flow == "edit":
-            if session:
+            if live:
                 session.selection_done.wait(1.5)
                 selection = session.selection
             if not selection:
-                return flows.strip_fillers(raw) or raw, "没选中文字，已按原话输入"
+                return plain, "没选中文字，已按原话输入"
+        fallback = None if flow == "edit" else plain
+        keep = "，选中的文字没动" if flow == "edit" else "，先贴原话"
         url = self.cfg.get("ai_url") or flows.DEFAULT_URL
         key = self.deps.read_key(url)
         if not key:
-            return flows.strip_fillers(raw) or raw, "还没填 DeepSeek Key，先贴原话"
-        try:
-            prompt = flows.render_prompt(flow, raw, self.cfg.get("prompts"), selection)
-        except ValueError:
-            return flows.strip_fillers(raw) or raw, "提示词缺少 {{voice}}，先贴原话"
-        live = session is not None  # only a live dictation drives the capsule
+            return fallback, "还没填 DeepSeek Key" + keep
+        words = terms.parse(self.cfg.get("terms", ""))
         if live:
+            session.phase = "ai"
             self.emit("session", dict(state="busy", flow=flow))
-        try:
-            text = self.deps.stream_chat(url, key, self.cfg.get("ai_model") or flows.DEFAULT_MODEL, prompt,
-                                         on_delta=(lambda t: self.emit("ai_delta", {"text": t})) if live else None)
-            return text, None
-        except Exception:
-            return flows.strip_fillers(raw) or raw, "AI 没响应，先贴原话"
+        parts = [raw] if flow == "edit" else flows.split_text(raw)
+        done = []
+        warn = None
+        for part in parts:
+            try:
+                prompt = flows.render_prompt(flow, part, prompts, selection) + terms.prompt_note(words)
+            except ValueError:
+                return fallback, "提示词缺少 {{voice}}" + keep
+            before = "\n".join(done) + "\n" if done else ""
+            show = (lambda t, b=before: self.emit("ai_delta", {"text": b + t})) if live else None
+            try:
+                done.append(self._ask(url, key, prompt, show, session))
+            except Skipped:
+                if flow == "edit":
+                    session.cancelled = True
+                    return None, None
+                return plain, None
+            except Exception:
+                if not done:
+                    return fallback, "AI 没响应" + keep
+                done.append("".join(parts[len(done):]))
+                warn = "后半段 AI 没响应，用的是原话"
+                break
+        if live:
+            session.phase = "text"
+        text = "\n".join(done)
+        return (text if flow == "edit" else terms.apply(text, words)), warn
+
+    def _ask(self, url, key, prompt, show, session):
+        """One AI answer. Esc must work at once, even while the network waits,
+        so the request runs on its own thread and is abandoned on Esc."""
+        box, ready = {}, threading.Event()
+        skip = session.skip_ai if session else threading.Event()
+
+        def delta(text):
+            if skip.is_set():
+                raise Skipped()  # closes the connection
+            if show:
+                show(text)
+
+        def work():
+            try:
+                box["text"] = self.deps.stream_chat(url, key, self.cfg.get("ai_model") or flows.DEFAULT_MODEL,
+                                                    prompt, on_delta=delta)
+            except BaseException as exc:
+                box["error"] = exc
+            ready.set()
+        threading.Thread(target=work, name="studio-ai", daemon=True).start()
+        while not ready.wait(0.05):
+            if skip.is_set():
+                raise Skipped()
+        if "error" in box:
+            raise box["error"]
+        return box["text"]
 
     # ---------- history actions ----------
     def paste_again(self):
@@ -415,10 +839,42 @@ class Studio:
             return
         target = self.deps.foreground()
         try:
-            res = self.deps.insert(last["text"], target, self.cfg.get("paste_mode", "paste"), False)
+            with self.typing:
+                res = self.deps.insert(last["text"], target, apps.rule(self.cfg, (target or {}).get("exe"))["paste"], False)
         except Exception:
             res = "failed"
         self.emit("again", {"result": res, "chars": len(last["text"])})
+
+    def paste_entry(self, entry_id):
+        """Paste an old entry where the cursor was before Studio was opened.
+        The caller has just hidden the Studio window."""
+        e = self.history.get(entry_id)
+        if not e:
+            raise StudioError("记录不存在")
+        if self.session:
+            raise StudioError("先结束听写再贴")
+        own = self.deps.foreground()
+        self.emit("hide_window", {})
+        target, end = None, time.monotonic() + 1.5
+        while time.monotonic() < end:
+            time.sleep(0.05)
+            target = self.deps.foreground()
+            if target and (not own or target["hwnd"] != own["hwnd"]):
+                break
+            target = None
+        if target:
+            time.sleep(0.15)  # let the program put its caret back
+        text = e["text"] or e["raw"]
+        with self.typing:
+            res = self.deps.insert(text, target, apps.rule(self.cfg, (target or {}).get("exe"))["paste"], False)
+        self.emit("again", {"result": res, "chars": len(text)})
+        return {"result": res}
+
+    def export_day(self, day, kind):
+        date.fromisoformat(day)  # the value becomes a file name
+        path = exporter.export(self.deps.documents() / "BabeaT", day, self.history.list(day=day, limit=100000), kind)
+        self.deps.reveal(path)
+        return {"name": path.name}
 
     def copy_entry(self, entry_id):
         e = self.history.get(entry_id)
@@ -431,6 +887,8 @@ class Studio:
         if not e or flow not in flows.FLOWS:
             raise StudioError("记录或笔法无效")
         out, warn = self._apply_flow(flow, e["raw"] or e["text"])
+        if warn:  # keep the version the user already has
+            return dict(id=entry_id, text=e["text"], flow=e["flow"], warn=warn.replace("，先贴原话", "，没有改动"))
         self.history.update_text(entry_id, out, flow)
         return dict(id=entry_id, text=out, flow=flow, warn=warn)
 
@@ -440,9 +898,11 @@ class Studio:
             raise StudioError("录音已消磁（只保留 1 天）")
         if not self.engine_ready.wait(30) or self.engine is None:
             raise StudioError("识别模型还没准备好")
-        samples = np.frombuffer(pcm, "<i2").astype(np.float32) / 32768
-        raw = self.engine.sentence(samples)
+        raw = self._spell(segmenter.transcribe_samples(self.engine, from_pcm(pcm)))
         self.history.update_raw(entry_id, raw)
+        e = self.history.get(entry_id)
+        if raw and not e["text"]:  # a failed dictation gets its text at last
+            self.history.update_text(entry_id, raw, e["flow"])
         return dict(id=entry_id, raw=raw)
 
     def today(self):
@@ -469,7 +929,7 @@ class Studio:
     def keyboard_state(self):
         k = self.kb
         return dict(usb=k["usb"], read=k["keys"] is not None, platform=k["platform"], keys=k["keys"],
-                    busy=k["busy"])
+                    busy=k["busy"], knob=k["knob"], link=self.deps.link_state(), battery=self.battery)
 
     def _kb_path(self):
         devices = self.deps.usb_keyboards()
@@ -487,7 +947,8 @@ class Studio:
             path = self._kb_path()
             data, platform, factory = work(path)
             keys = self.deps.decode_keys(data)
-            self.kb.update(path=path, baseline=(data, platform, factory), keys=keys, platform=platform)
+            self.kb.update(path=path, baseline=(data, platform, factory), keys=keys, platform=platform,
+                           knob=self.deps.decode_knob(data))
         finally:
             self.kb["busy"] = False
         return self.keyboard_state()  # after busy is cleared, so the UI unlocks
@@ -500,12 +961,17 @@ class Studio:
         return self._kb_job(work)
 
     def keyboard_sync(self, drafts):
-        """drafts: {index(str|int): {action, param}}"""
+        """drafts: {index(str|int): {action, param}, "knob": {action}}"""
         base = self.kb["baseline"]
         if not base:
             raise StudioError("先读取键盘")
         edits = {}
         for index, d in (drafts or {}).items():
+            if index == "knob":
+                if d.get("action") not in padmap.KNOBS:
+                    raise StudioError("未知旋钮模式")
+                edits["knob"] = padmap.KNOBS[d["action"]]
+                continue
             i = int(index)
             if not 0 <= i < 8:
                 raise StudioError("只允许修改 8 个 PAD")
@@ -515,7 +981,15 @@ class Studio:
                 raise StudioError(str(exc)) from None
         if not edits:
             raise StudioError("没有改动")
-        return self._kb_job(lambda path: (self.deps.kb_sync(path, base, edits), base[1], False))
+
+        def work(path):
+            try:
+                return self.deps.kb_sync(path, base, edits), base[1], False
+            except TimeoutError:
+                if edits.get("knob", {}).get("mode") == "keys":
+                    raise StudioError("键盘没有接受旋钮设置，需要先烧录支持旋钮按键的新固件") from None
+                raise
+        return self._kb_job(work)
 
     def keyboard_set_windows(self):
         base = self.kb["baseline"]

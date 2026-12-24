@@ -55,8 +55,12 @@ def _load(folder, files, factory):
     return factory()
 
 
+LANGUAGES = ("auto", "zh", "en", "yue", "ja", "ko")
+
+
 class Recognizer:
-    def __init__(self):
+    def __init__(self, language="auto"):
+        self.language = language if language in LANGUAGES else "auto"
         self.live = self.final = None
         issues = {}
 
@@ -88,11 +92,43 @@ class Recognizer:
             decoder=str(LIVE / "decoder.onnx"), joiner=str(LIVE / "joiner.int8.onnx"),
             num_threads=2)
 
-    @staticmethod
-    def load_final():
+    def load_final(self, language=None):
         return so.OfflineRecognizer.from_sense_voice(
             model=str(FINAL / "model.int8.onnx"), tokens=str(FINAL / "tokens.txt"),
-            language="auto", use_itn=True, num_threads=2)
+            language=language or self.language, use_itn=True, num_threads=2)
+
+    def set_language(self, language):
+        """The language is fixed when the model loads, so load it again and
+        swap. Recordings in progress keep the old one for the current piece."""
+        if language not in LANGUAGES or language == self.language:
+            return
+        if self.final is not None:
+            fresh = self.load_final(language)
+            fresh.decode_stream(self._stream(fresh, np.zeros(RATE // 2, dtype=np.float32)))
+            self.final = fresh
+        self.language = language
+
+    def compare(self, samples, languages):
+        """[(language, text)] for one recording, one model in memory at a time."""
+        from segmenter import transcribe_samples
+        out = []
+        for language in languages:
+            model = self.final if language == self.language else self.load_final(language)
+
+            class Once:
+                @staticmethod
+                def sentence(audio):
+                    stream = Recognizer._stream(model, audio)
+                    model.decode_stream(stream)
+                    return stream.result.text.strip()
+            out.append((language, transcribe_samples(Once, samples)))
+        return out
+
+    @staticmethod
+    def _stream(model, samples):
+        stream = model.create_stream()
+        stream.accept_waveform(RATE, samples)
+        return stream
 
     def warm(self):
         """Run one silent inference so the first real dictation is not slow."""
@@ -117,9 +153,9 @@ class Recognizer:
             while self.live.is_ready(stream):
                 self.live.decode_stream(stream)
             return self.live.get_result(stream).strip()
-        stream = self.final.create_stream()
-        stream.accept_waveform(RATE, samples)
-        self.final.decode_stream(stream)
+        model = self.final  # may be swapped by set_language()
+        stream = self._stream(model, samples)
+        model.decode_stream(stream)
         return stream.result.text.strip()
 
 

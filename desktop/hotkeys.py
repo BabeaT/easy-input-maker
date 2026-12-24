@@ -8,6 +8,7 @@ must return quickly: the caller should only queue/emit.
 """
 import ctypes
 import threading
+import time
 from ctypes import wintypes
 
 WH_KEYBOARD_LL = 13
@@ -40,11 +41,12 @@ def _user32():
 
 class KeyHook:
     def __init__(self, on_key, on_escape, escape_active):
-        self.on_key = on_key            # (action, is_down)
+        self.on_key = on_key            # (action, is_down, vk)
         self.on_escape = on_escape      # ()
         self.escape_active = escape_active
         self.bindings = {}
         self.held = set()
+        self.last_typed = 0.0           # last key the user pressed for another program
         self.thread = None
         self.thread_id = None
         self.ready = threading.Event()
@@ -111,14 +113,16 @@ class KeyHook:
                         if down:
                             if vk not in self.held:
                                 self.held.add(vk)
-                                self.on_key(action, True)
+                                self.on_key(action, True, vk)
                         else:
                             self.held.discard(vk)
-                            self.on_key(action, False)
+                            self.on_key(action, False, vk)
                         return 1
                     if vk == VK_ESCAPE and down and self.escape_active():
                         self.on_escape()
                         return 1
+                    if down:
+                        self.last_typed = time.monotonic()
         except Exception:
             pass  # never let an exception break system keyboard input
         return self._u.CallNextHookEx(None, code, wparam, lparam)

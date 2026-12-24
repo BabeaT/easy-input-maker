@@ -5,7 +5,6 @@ import re
 import urllib.request
 from pathlib import Path
 from urllib.parse import urlsplit
-import numpy as np
 RATE = 16000  # same as recognizer.RATE; kept local so this module needs no ASR runtime
 
 DATA = (Path(os.environ["BABEAT_DATA_DIR"]) if os.environ.get("BABEAT_DATA_DIR")
@@ -18,7 +17,13 @@ DEFAULTS = dict(keys=["听写", "润色", "翻译", "自定义", "未绑定", "�
                 trigger_mode="smart", default_flow="clean", triggers={}, prompts={},
                 paste_mode="paste", auto_enter=False, sounds=True, autostart=False,
                 max_minutes=30, meeting_mute_on_dictation=True, ai_url="", ai_model="",
-                onboarded=False)
+                onboarded=False,
+                terms="",                 # glossary, one term per line
+                local_max_chars=30,       # CLEAN stays on this PC up to this length; 0 = always AI
+                asr_language="auto",      # auto / zh / en / yue / ja / ko
+                apps={}, recent_apps=[],  # per-app {exe: {flow, paste}}
+                lights=True, ble_keepalive=True,
+                meeting_ns=1, meeting_agc=False)
 PRESETS = {"润色": "修正错字、标点和口头禅。保留原意及技术名词，只返回正文。\n{{voice}}",
            "翻译": "将以下内容翻译成英文，仅返回译文。\n{{voice}}"}
 PRESETS.update({name: instruction + "\n{{voice}}" for name,instruction in [
@@ -86,7 +91,9 @@ def polish(text, config, action):
     template = PRESETS.get(action, config["prompt"])
     if not text.strip() or "{{voice}}" not in template or not config["model"].strip():
         raise ValueError("请检查原文、模型和提示词")
-    key = win32cred.CredRead(target, win32cred.CRED_TYPE_GENERIC)["CredentialBlob"].decode("utf-16-le")
+    key = win32cred.CredRead(target, win32cred.CRED_TYPE_GENERIC)["CredentialBlob"]
+    if isinstance(key, bytes):
+        key = key.decode("utf-16-le")
     body = json.dumps(dict(model=config["model"], messages=[
         dict(role="user", content=template.replace("{{voice}}", text))])).encode()
     req = urllib.request.Request(config["url"], data=body, headers={
@@ -98,22 +105,6 @@ def polish(text, config, action):
     return output.strip()
 
 
-def transcribe(engine, chunks, update):
-    # Bound each recognition window and keep the original audio in RAM only.
-    results, frames, n = [], [], 0
-    stream = engine.live.create_stream() if engine.live is not None else None
-    partial = ""
-    for chunk in chunks:
-        frames.append(chunk)
-        n += len(chunk)
-        if stream is not None:
-            partial = engine.preview(stream, chunk)
-            update("".join(results) + partial)
-        if n >= 24 * RATE or (n >= 13 * RATE and np.max(np.abs(chunk)) < 0.008):
-            results.append(engine.sentence(np.concatenate(frames)) or partial)
-            update("".join(results))
-            stream = engine.live.create_stream() if engine.live is not None else None
-            frames, n = [], 0
-    if frames:
-        results.append(engine.sentence(np.concatenate(frames)) or partial)
-    return "".join(results).strip()
+def transcribe(engine, chunks, update, on_piece=None):
+    from segmenter import transcribe as run
+    return run(engine, chunks, update, on_piece)

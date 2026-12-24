@@ -18,6 +18,35 @@ KEY_NAMES = tuple(f"KEY{i}" for i in range(1,9))
 USB_ID = (0x303a, 0x1006)
 
 
+def set_light(path,payload):
+    """Status lights, HID feature report 0x12. Expires on the keyboard."""
+    if len(payload)!=16:
+        raise ValueError("灯光命令长度无效")
+    dev = hid.device()
+    dev.open_path(path)
+    try:
+        dev.send_feature_report(b"\x12"+payload)
+    finally:
+        dev.close()
+
+
+def read_battery(path):
+    dev = hid.device()
+    dev.open_path(path)
+    try:
+        return battery(json.loads(read_response(dev,1,4,512)))
+    finally:
+        dev.close()
+
+
+def battery(status):
+    """Percent 0-100 or None. The firmware reports 0 mV before its first sample."""
+    percent,mv = (status or {}).get("battery_percent"),(status or {}).get("battery_mv",1)
+    if type(percent) is not int or not 0<=percent<=100 or not mv:
+        return None
+    return percent
+
+
 def usb_keyboards():
     return [d for d in hid.enumerate(*USB_ID)
             if d["usage_page"] == 0xff00 and d["usage"] == 2
@@ -176,6 +205,18 @@ def _guard_legacy_preset(keys):
 def patch_keys(original,edits):
     doc,keys = configuration(original)
     _guard_legacy_preset(keys)
+    edits = dict(edits)
+    knob = edits.pop("knob",None)
+    if knob:
+        encoder = doc["profiles"][0]["encoder"]
+        for field in ("left","right","press"):
+            if field in knob:
+                encoder[field] = knob[field]
+        if "mode" in knob:
+            scroll = encoder.setdefault("scroll",{"enabled":True})
+            if not isinstance(scroll,dict):
+                raise ValueError("原配置的旋钮设置无法识别")
+            scroll["mode"] = knob["mode"]
     for index,value in edits.items():
         if not 0<=index<8:
             raise ValueError("只允许修改八个实体主键")

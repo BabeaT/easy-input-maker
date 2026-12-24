@@ -333,3 +333,12 @@ textarea.inp{width:100%;min-height:150px;line-height:1.7;resize:vertical}
 .cal .nav{cursor:pointer;font:400 18px var(--display)}
 .sk.param{border-style:solid;border-color:#111;background:#fff}
 .btn[disabled]{opacity:.4;cursor:not-allowed}
+
+.pg{overflow-x:hidden}
+/* glossary chips and language comparison */
+.terms{display:flex;flex-wrap:wrap;gap:6px 8px;margin:6px 0}
+.term{font:16px var(--hand);background:#fff;border:1.5px solid #111;padding:1px 4px 1px 9px}
+.langs{grid-column:1/-1;margin-top:8px;padding:8px 10px;border-left:4px solid var(--acid);background:rgba(255,255,255,.5);font:15px var(--hand)}
+.langs .row{margin:4px 0;align-items:flex-start;flex-wrap:nowrap}
+.langs .btn{flex:none}
+.langs small{color:var(--ink-3)}

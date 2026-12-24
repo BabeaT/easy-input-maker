@@ -5,6 +5,7 @@ only for ``audio_hours`` (default 24 h) and then removed from disk.
 Everything lives under the local data folder and never leaves the computer.
 """
 import sqlite3
+import struct
 import threading
 import time
 import wave
@@ -30,6 +31,54 @@ CREATE INDEX IF NOT EXISTS entries_day ON entries(day);
 """
 
 
+def wav_header(data_bytes):
+    return struct.pack("<4sI4s4sIHHIIHH4sI", b"RIFF", 36 + data_bytes, b"WAVE", b"fmt ", 16, 1, 1,
+                       RATE, RATE * 2, 2, 16, b"data", data_bytes)
+
+
+class Recording:
+    """A dictation that is being written to disk while the user talks."""
+
+    def __init__(self, history, entry_id, path):
+        self.history, self.id, self.path = history, entry_id, path
+        self.file = open(path, "wb")
+        self.file.write(wav_header(0))
+        self.bytes = 0
+        self.flushed = time.monotonic()
+
+    @property
+    def seconds(self):
+        return self.bytes / 2 / RATE
+
+    def write(self, pcm):
+        if self.file.closed:
+            return
+        self.file.write(pcm)
+        self.bytes += len(pcm)
+        if time.monotonic() - self.flushed > 1:
+            self.file.flush()  # reaches the OS, so it survives a crash of this program
+            self.flushed = time.monotonic()
+
+    def close(self):
+        if not self.file.closed:
+            self.file.seek(0)
+            self.file.write(wav_header(self.bytes))
+            self.file.close()
+
+    def checkpoint(self, raw):
+        self.history.update_raw(self.id, raw)
+
+    def finish(self, **fields):
+        """fields: raw, text, status, flow, latency_ms"""
+        self.close()
+        self.history.finish(self.id, duration=self.seconds, **fields)
+        return self.id
+
+    def discard(self):
+        self.close()
+        self.history.delete(self.id)
+
+
 class History:
     def __init__(self, root, audio_hours=24):
         self.root = Path(root)
@@ -42,6 +91,7 @@ class History:
         with self.lock:
             self.db.executescript(SCHEMA)
             self.db.commit()
+        self.recovered = self.recover()
 
     def close(self):
         with self.lock:
@@ -67,6 +117,41 @@ class History:
             self.db.commit()
         return entry_id
 
+    def begin(self, *, app="", flow="raw"):
+        entry_id = self.add(app=app, flow=flow, status="recording")
+        name = f"{entry_id}.wav"
+        rec = Recording(self, entry_id, self.audio_dir / name)
+        with self.lock:
+            self.db.execute("UPDATE entries SET audio=? WHERE id=?", (name, entry_id))
+            self.db.commit()
+        return rec
+
+    def finish(self, entry_id, *, duration, raw="", text="", status="done", flow="raw", latency_ms=None):
+        with self.lock:
+            self.db.execute("UPDATE entries SET duration=?, raw=?, text=?, status=?, flow=?, latency_ms=? WHERE id=?",
+                            (float(duration), raw, text, status, flow, latency_ms, entry_id))
+            self.db.commit()
+
+    def recover(self):
+        """Repair recordings left open by a crash or power loss. Only one
+        Studio runs per user, so any open recording at startup is abandoned."""
+        with self.lock:
+            rows = self.db.execute("SELECT id, raw, audio FROM entries WHERE status='recording'").fetchall()
+        saved = []
+        for r in rows:
+            path = self.audio_dir / (r["audio"] or "missing")
+            size = path.stat().st_size - 44 if path.is_file() else 0
+            size -= size % 2
+            if size < RATE and not r["raw"]:  # under half a second: nothing to save
+                self.delete(r["id"])
+                continue
+            if size > 0:
+                with open(path, "r+b") as f:
+                    f.write(wav_header(size))
+            self.finish(r["id"], duration=max(0, size) / 2 / RATE, raw=r["raw"], text=r["raw"], status="recovered")
+            saved.append(r["id"])
+        return saved
+
     def _row(self, r):
         audio = r["audio"]
         path = self.audio_dir / audio if audio else None
@@ -88,7 +173,7 @@ class History:
         return self._row(r) if r else None
 
     def list(self, day=None, query=None, limit=200):
-        sql, args = "SELECT * FROM entries WHERE 1=1", []
+        sql, args = "SELECT * FROM entries WHERE status<>'recording'", []
         if day:
             sql += " AND day=?"
             args.append(day)
@@ -127,6 +212,11 @@ class History:
             self.db.execute("UPDATE entries SET text=?, flow=? WHERE id=?", (text, flow, entry_id))
             self.db.commit()
 
+    def recovered_text(self, entry_id, raw):
+        with self.lock:
+            self.db.execute("UPDATE entries SET raw=?, text=? WHERE id=? AND status='recovered'", (raw, raw, entry_id))
+            self.db.commit()
+
     def update_raw(self, entry_id, raw):
         with self.lock:
             self.db.execute("UPDATE entries SET raw=? WHERE id=?", (raw, entry_id))
@@ -144,11 +234,11 @@ class History:
         """Delete audio older than the retention window. Returns count removed."""
         cutoff = (time.time() if now is None else now) - self.audio_hours * 3600
         with self.lock:
-            rows = self.db.execute("SELECT id, audio FROM entries WHERE audio IS NOT NULL AND ts < ?",
+            rows = self.db.execute("SELECT id, audio FROM entries WHERE audio IS NOT NULL AND status<>'recording' AND ts < ?",
                                    (cutoff,)).fetchall()
             for r in rows:
                 (self.audio_dir / r["audio"]).unlink(missing_ok=True)
-            self.db.execute("UPDATE entries SET audio=NULL WHERE audio IS NOT NULL AND ts < ?", (cutoff,))
+            self.db.execute("UPDATE entries SET audio=NULL WHERE audio IS NOT NULL AND status<>'recording' AND ts < ?", (cutoff,))
             self.db.commit()
         known = {r["audio"] for r in rows}
         # Orphans (e.g. crash between file write and commit) older than the window.

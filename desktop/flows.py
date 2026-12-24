@@ -11,11 +11,14 @@ import urllib.request
 
 DEFAULT_URL = "https://api.deepseek.com/chat/completions"
 DEFAULT_MODEL = "deepseek-chat"
-TIMEOUT_S = 20
+STALL_S = 8          # no text for this long: give up and use the original words
+MAX_TOKENS = 8192
+SPLIT_CHARS = 3000   # longer dictations are rewritten in parts
+LOCAL_FLOW = "clean"  # the only flow whose short results are fine without AI
 
 FLOWS = {
     "raw": dict(tag="RAW", name="原话", desc="只划掉口头禅，全在本地，不上网", prompt=None),
-    "clean": dict(tag="CLEAN", name="润色", desc="改错字、补标点，意思一个字不动",
+    "clean": dict(tag="CLEAN", name="润色", desc="改错字、补标点，意思一个字不动；短句留在本机直接上屏",
                   prompt="修正下面口述里的错字、标点和口头禅。保留原意、语气和专有名词，"
                          "不要增删观点。只返回修改后的正文。\n{{voice}}"),
     "bars": dict(tag="BARS", name="口播稿", desc="按停顿分行，留住口语感",
@@ -64,6 +67,21 @@ def mark_fillers(text):
     return runs
 
 
+def split_text(text, limit=SPLIT_CHARS):
+    """Split at sentence ends so each part fits one AI answer."""
+    parts, rest = [], text.strip()
+    while len(rest) > limit:
+        window = rest[:limit]
+        at = max(window.rfind(c) for c in "。！？!?\n")
+        if at < limit // 3:
+            at = max(at, max(window.rfind(c) for c in "，,；; "))
+        if at < limit // 3:
+            at = limit - 1
+        parts.append(rest[:at + 1].strip())
+        rest = rest[at + 1:].strip()
+    return parts + [rest] if rest else parts
+
+
 def render_prompt(flow, voice, overrides=None, selection=None):
     if flow == "edit":
         template = (overrides or {}).get("edit") or EDIT_PROMPT
@@ -74,9 +92,16 @@ def render_prompt(flow, voice, overrides=None, selection=None):
     return template.replace("{{voice}}", voice)
 
 
-def parse_sse(lines):
-    """Yield content deltas from OpenAI-style server-sent event lines."""
+class Truncated(ValueError):
+    """The provider stopped at its length limit; the text is incomplete."""
+
+
+def parse_sse(lines, tick=None):
+    """Yield content deltas from OpenAI-style server-sent event lines.
+    ``tick`` runs for every line, including keep-alive comments."""
     for raw in lines:
+        if tick:
+            tick()
         line = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else raw
         line = line.strip()
         if not line.startswith("data:"):
@@ -91,6 +116,8 @@ def parse_sse(lines):
         delta = (choice.get("delta") or {}).get("content")
         if isinstance(delta, str) and delta:
             yield delta
+        if choice.get("finish_reason") == "length":
+            raise Truncated("AI 输出超过长度上限")
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -98,24 +125,33 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def stream_chat(url, key, model, prompt, on_delta=None, timeout=TIMEOUT_S, opener=None):
-    """Stream one chat completion. Raises TimeoutError past ``timeout`` seconds
-    in total, so a slow provider never leaves the user waiting."""
-    body = json.dumps(dict(model=model, stream=True, temperature=0.3,
+def stream_chat(url, key, model, prompt, on_delta=None, stall=STALL_S, opener=None, clock=time.monotonic):
+    """Stream one chat completion.
+
+    There is no limit on total time: a long script may take a minute to write.
+    TimeoutError is raised only when no text arrives for ``stall`` seconds.
+    Keep-alive lines do not count as text.
+    """
+    body = json.dumps(dict(model=model, stream=True, temperature=0.3, max_tokens=MAX_TOKENS,
                            messages=[dict(role="user", content=prompt)])).encode()
     req = urllib.request.Request(url, data=body, headers={
         "Authorization": "Bearer " + key, "Content-Type": "application/json",
         "Accept": "text/event-stream"})
     opener = opener or urllib.request.build_opener(NoRedirect())
-    deadline = time.monotonic() + timeout
     parts = []
-    with opener.open(req, timeout=timeout) as res:
-        for delta in parse_sse(iter(res.readline, b"")):
+    last = clock()
+
+    def tick():
+        if clock() - last > stall:
+            raise TimeoutError("AI 响应超时")
+    # The socket timeout covers a silent connection; tick() covers a provider
+    # that only sends keep-alives.
+    with opener.open(req, timeout=stall) as res:
+        for delta in parse_sse(iter(res.readline, b""), tick):
             parts.append(delta)
+            last = clock()
             if on_delta:
                 on_delta("".join(parts))
-            if time.monotonic() > deadline:
-                raise TimeoutError("AI 响应超时")
     text = "".join(parts).strip()
     if not text:
         raise ValueError("AI 没有返回内容")

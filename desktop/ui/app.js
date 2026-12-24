@@ -81,7 +81,13 @@ function renderTop() {
   $('#engDot').className = e === 'ready' ? '' : e === 'error' ? 'off' : 'off';
   $('#engTxt').textContent = e === 'ready' ? 'ENGINE READY' : e === 'error' ? 'ENGINE ✗' : 'ENGINE LOADING…';
   $('#usbDot').className = S.kb.usb ? '' : 'off';
-  $('#usbTxt').textContent = S.kb.usb ? 'USB' : 'USB —';
+  const link = S.kb.link;
+  if (!S.kb.usb && link === 'ready') $('#usbDot').className = '';
+  $('#usbTxt').textContent = S.kb.usb ? 'USB' : link === 'ready' ? '蓝牙麦 ✓' : link === 'connecting' ? '蓝牙连接中…' : 'USB —';
+  const bat = S.kb.battery || {};
+  $('#batBox').hidden = bat.percent == null;
+  $('#batDot').className = bat.low ? 'off' : '';
+  $('#batTxt').textContent = `电量 ${bat.percent}%`;
   $('#liveDot').className = S.meeting.on ? '' : 'off';
   $('#liveTop').textContent = S.meeting.on ? (S.meeting.muted ? 'LIVE MUTED' : 'LIVE ON') : 'LIVE OFF';
 }
@@ -90,7 +96,7 @@ function renderTop() {
 function flowClass(flow) { return flow === 'bars' ? 'BARS' : flow === 'clean' ? 'CLEAN' : 'RAW'; }
 function entryHTML(e) {
   const cut = e.status === 'cancel';
-  const note = e.status === 'copied' ? ' · 已复制，没贴进去' : e.status === 'failed' ? ' · 没贴上' : '';
+  const note = e.status === 'copied' ? ' · 已复制，没贴进去' : e.status === 'failed' ? ' · 没贴上' : e.status === 'recovered' ? ' · 意外退出后找回' : '';
   const opts = Object.entries(S.flows).map(([id, f]) => `<option value="${id}">${f.tag} ${f.name}</option>`).join('');
   return `<div class="entry" data-id="${e.id}"><span class="tm">${esc(e.time)}</span>
     <div class="meta"><span class="tag ${cut ? 'CUT' : flowClass(e.flow)}">${cut ? 'CUT' : (TAG[e.flow] || 'RAW')}</span>
@@ -98,8 +104,10 @@ function entryHTML(e) {
       <button class="cas" ${e.audio ? `data-play="${e.id}"` : 'disabled title="录音已消磁（只保留 1 天）"'}>${e.audio ? 'PLAY' : '消磁'}</button></div>
     <div class="txt">${esc(e.text || e.raw || '')}</div>
     <div class="actions"><button class="act" data-copy="${e.id}">复制</button>
+      <button class="act" data-paste="${e.id}" title="贴到打开本子之前的那个窗口">贴到光标处</button>
+      <button class="act" data-term title="先在上面的文字里选中一个词">选中的词加进词库</button>
       <select class="act" data-rewrite="${e.id}"><option value="">换笔法重写…</option>${opts}</select>
-      ${e.audio ? `<button class="act" data-retx="${e.id}">重新转写</button>` : ''}
+      ${e.audio ? `<button class="act" data-retx="${e.id}">重新转写</button><button class="act" data-lang="${e.id}">语言对比</button>` : ''}
       <button class="act dim" data-del="${e.id}">删除</button></div></div>`;
 }
 function deviceHTML(keys, sel) {
@@ -112,8 +120,38 @@ function deviceHTML(keys, sel) {
 }
 function liveKeys() { return S.kb.keys || FACTORY_KEYS; }
 
+// Clicking a button clears the selection, so remember it on the way down.
+let picked = '';
+document.addEventListener('mousedown', ev => { if (ev.target.closest('[data-term]')) { picked = String(getSelection()).trim(); ev.preventDefault(); } });
+const LANGS = {auto: '自动', zh: '普通话', yue: '粤语', en: '英语', ja: '日语', ko: '韩语'};
 document.addEventListener('click', async ev => {
   const t = ev.target;
+  if (t.closest('#reloadEngine')) { const r = await attempt(() => api('reloadEngine')); if (r) { S.engine = r; renderTop(); RENDER[current](); } return; }
+  const ps = t.closest('[data-paste]');
+  if (ps) { await attempt(() => api('pasteEntry', +ps.dataset.paste)); return; }
+  if (t.closest('[data-term]')) {
+    if (!picked) return toast('先用鼠标选中文字里的一个词', true);
+    if (picked.length > 40 || picked.includes('\n')) return toast('选短一点，一次加一个词', true);
+    const r = await attempt(() => api('addTerm', picked), `「${picked}」进词库了，以后都这样写`);
+    if (r) S.settings = r;
+    return;
+  }
+  const lg = t.closest('[data-lang]');
+  if (lg) {
+    lg.textContent = '对比中…'; lg.disabled = true;
+    const r = await attempt(() => api('compareLanguage', +lg.dataset.lang));
+    lg.textContent = '语言对比'; lg.disabled = false;
+    if (r) {
+      const box = lg.closest('.entry'); box.querySelectorAll('.langs').forEach(x => x.remove());
+      const d = document.createElement('div'); d.className = 'langs';
+      d.innerHTML = r.map(x => `<div class="row"><button class="btn sm ${x.language === S.settings.asr_language ? 'fill' : ''}" data-uselang="${x.language}">${LANGS[x.language]}</button><span>${esc(x.text) || '（没听出来）'}</span></div>`).join('')
+        + '<small>点左边的按钮，以后就固定用这个语言识别。</small>';
+      box.appendChild(d);
+    }
+    return;
+  }
+  const ul = t.closest('[data-uselang]');
+  if (ul) { if (await setS('asr_language', ul.dataset.uselang, `识别语言 → ${LANGS[ul.dataset.uselang]}`)) $$('[data-uselang]').forEach(b => b.classList.toggle('fill', b.dataset.uselang === ul.dataset.uselang)); return; }
   const play = t.closest('[data-play]');
   if (play) {
     if (play.classList.contains('on')) { await attempt(() => api('stopPlay')); play.classList.remove('on'); play.textContent = 'PLAY'; return; }
@@ -162,8 +200,8 @@ function renderToday() {
     <p class="sub">今天说了 <span class="hl">${(st.chars || 0).toLocaleString()} 个字</span>，${st.count || 0} 段。 <span class="gtag" style="font-size:22px;color:var(--rec);display:inline-block;transform:rotate(-4deg)">keep it real</span></p>
     ${list}`);
   const warns = [];
-  if (S.engine.state === 'error') warns.push(`识别模型不可用：${esc(S.engine.msg)}<br>运行 <b>setup-models.ps1</b> 后重启 Studio。`);
-  if (S.settings && !S.settings.ai_key) warns.push(`还没填 DeepSeek Key，CLEAN / BARS 会先贴原话。<br><button class="btn sm fill" data-go="flow" style="margin-top:4px">去 FLOW 填 Key</button>`);
+  if (S.engine.state === 'error') warns.push(`识别模型不可用：${esc(S.engine.msg)}<br>缺文件就先运行 <b>setup-models.ps1</b>，再点下面。<br><button class="btn sm fill" id="reloadEngine" style="margin-top:4px">重新加载模型</button>`);
+  if (S.settings && !S.settings.ai_key) warns.push(`还没填 DeepSeek Key，长一点的 CLEAN 和 BARS 会先贴原话。<br><button class="btn sm fill" data-go="flow" style="margin-top:4px">去 FLOW 填 Key</button>`);
   if (S.kb.platform === 'macos') warns.push(`键盘还在 <b>macOS 模式</b>，复制粘贴会变成 Win 组合键。<br><button class="btn sm fill" data-go="pads" style="margin-top:4px">去 PADS 改成 Windows</button>`);
   const eng = S.engine.state === 'ready' ? '引擎醒着 ✓' : S.engine.state === 'error' ? '引擎没起来 ✗' : '引擎热身中…';
   fill('#todayR', `<div class="sp" data-splat="#D8FF3E|14|92|86|120"></div><div class="sp" data-splat="#111|9|8|96|60"></div>
@@ -204,9 +242,14 @@ const TAPES = {
       <div class="cal" id="cal">${cal}</div>
       <div class="row" style="margin-top:12px"><span>⌕</span><input class="inp" id="tapeQ" placeholder="找一句话…" value="${esc(this.q)}" style="flex:1"></div>`);
     const title = this.q ? `“${esc(this.q)}”` : `${this.m}.${String(this.day).padStart(2, '0')}`;
-    fill('#tapesR', `<div class="h-date"><span class="d" style="font-size:44px">${title}</span></div>
+    fill('#tapesR', `<div class="h-date"><span class="d" style="font-size:44px">${title}</span>
+        ${!this.q && this.list.length ? '<span class="row" style="margin-left:auto"><button class="btn sm" data-exp="md">导出 Markdown</button><button class="btn sm" data-exp="docx">导出 Word</button></span>' : ''}</div>
       ${this.list.map(entryHTML).join('') || '<p class="empty">这天没开麦。</p>'}`);
     $('#cal').onclick = e => { const d = e.target.closest('[data-day]'); if (d) { this.day = +d.dataset.day; this.q = ''; this.load(); } };
+    $$('#tapesR [data-exp]').forEach(b => b.onclick = async () => {
+      const r = await attempt(() => api('exportDay', `${this.y}-${String(this.m).padStart(2, '0')}-${String(this.day).padStart(2, '0')}`, b.dataset.exp));
+      if (r) toast(`存到「文档 / BabeaT / ${r.name}」了`);
+    });
     $$('#tapesL [data-mon]').forEach(b => b.onclick = () => {
       this.m += +b.dataset.mon; if (this.m < 1) { this.m = 12; this.y--; } if (this.m > 12) { this.m = 1; this.y++; }
       this.day = 1; this.load();
@@ -222,7 +265,7 @@ function renderFlow() {
   FLOWV.sel = sel;
   const items = Object.entries(S.flows).map(([id, f]) => `<button class="flow ${id === sel ? 'on' : ''}" data-f="${id}"><span class="nm">${f.tag}</span><span class="ds"><b>${f.name}${id === st.default_flow ? ' · KEY1 默认' : ''}${id === 'bars' ? ' · PAD 2' : ''}</b><br>${f.desc}</span></button>`).join('')
     + `<button class="flow ${sel === 'edit' ? 'on' : ''}" data-f="edit"><span class="nm">EDIT</span><span class="ds"><b>AI 改选中 · PAD 3</b><br>先选中文字，按住说怎么改</span></button>`;
-  fill('#flowL', `${h2('FLOW', '笔法')}<p class="sub">说完之后用哪支笔改。RAW 全在本地；其他交给 DeepSeek，边改边出字，20 秒没回就直接贴原话。</p><div class="flows" id="flows">${items}</div>`);
+  fill('#flowL', `${h2('FLOW', '笔法')}<p class="sub">说完之后用哪支笔改。RAW 全在本地；CLEAN 的短句也在本地；其他交给 DeepSeek，边改边出字。8 秒没有新字，或者你按 Esc，就直接贴原话。录音时转旋钮换笔法；贴完 1 分钟内再转，就换成另一版。</p><div class="flows" id="flows">${items}</div>`);
   const meta = S.flows[sel], isEdit = sel === 'edit';
   const prompt = (st.prompts || {})[sel] || (isEdit ? S.editPrompt : meta && meta.prompt) || '';
   const test = FLOWV.test && FLOWV.test.flow === sel ? FLOWV.test : null;
@@ -230,6 +273,7 @@ function renderFlow() {
   fill('#flowR', `<div class="sp" data-splat="#FF3B2F|12|94|92|90"></div>
     <div class="row"><span class="tag ${flowClass(sel)}" style="font-size:16px">${isEdit ? 'EDIT' : meta.tag}</span><span style="font:20px var(--hand)">${isEdit ? 'AI 改选中' : meta.name}</span>
       ${!isEdit && sel !== st.default_flow ? `<button class="btn sm fill" id="mkDefault">设为 KEY1 默认</button>` : ''}</div>
+    ${sel === 'clean' ? `<div class="row" style="margin-top:8px"><span style="font:15px var(--hand)">多短的话不用 AI</span><select class="inp" id="localSel">${[[0, '都交给 AI'], [15, '15 字以内'], [30, '30 字以内'], [60, '60 字以内'], [120, '120 字以内']].map(([v, l]) => `<option value="${v}" ${+st.local_max_chars === v ? 'selected' : ''}>${l}</option>`).join('')}</select><span style="font:12px var(--ui);color:var(--ink-3)">改过下面的提示词后，每句都会交给 AI</span></div>` : ''}
     ${sel === 'raw' ? '<p class="sub">RAW 不联网：只划掉句首的「嗯、呃、那个，就是，」这类口头禅，句子中间的词保持不动。</p>' :
       `<div style="font:400 14px var(--display);letter-spacing:1px;color:var(--ink-3);margin-top:12px">提示词 · {{voice}} = 你说的话${isEdit ? ' · {{selection}} = 选中的文字' : ''}</div>
        <textarea class="inp" id="promptBox">${esc(prompt)}</textarea>
@@ -244,6 +288,7 @@ function renderFlow() {
     </div>`);
   $('#flows').onclick = e => { const b = e.target.closest('[data-f]'); if (b) { FLOWV.sel = b.dataset.f; renderFlow(); } };
   const on = (id, fn) => { const el = $(id); if (el) el.onclick = fn; };
+  const ls = $('#localSel'); if (ls) ls.onchange = () => setS('local_max_chars', +ls.value, '改好了');
   on('#mkDefault', async () => { if (await setS('default_flow', sel, `KEY1 默认笔法 → ${meta.tag}`)) renderFlow(); });
   on('#savePrompt', async () => { const p = Object.assign({}, st.prompts || {}, {[sel]: $('#promptBox').value}); if (await setS('prompts', p, '提示词存好了')) renderFlow(); });
   on('#resetPrompt', async () => { const p = Object.assign({}, st.prompts || {}); delete p[sel]; if (await setS('prompts', p, '恢复默认提示词')) renderFlow(); });
@@ -265,6 +310,7 @@ async function padJob(method, message, ...args) {
     if (method === 'kbSync') PADS.drafts = {};
     if (method === 'kbRead') {
       for (const [index, draft] of Object.entries(PADS.drafts)) {
+        if (index === 'knob') { if (S.kb.knob === draft.action) delete PADS.drafts.knob; continue; }
         const key = S.kb.keys[index];
         if (key && key.action === draft.action && key.param === draft.param) delete PADS.drafts[index];
       }
@@ -304,14 +350,18 @@ function renderPads() {
       sheet += `<div class="row" style="margin-top:10px"><input class="inp" id="paramBox" style="flex:1" placeholder="${k.action === 'hotkey' ? '例如 Ctrl+Shift+A' : '一键输入的文字（单行）'}" value="${esc(k.param || '')}"><button class="btn sm fill" id="paramOk">贴上</button></div>`;
     }
   } else {
-    sheet = '<p class="empty">旋钮的转动和按压由键盘自己处理，这里先不改。</p>';
+    const cur = (PADS.drafts.knob || {}).action || S.kb.knob;
+    sheet = [['studio', '听写旋钮', '录音时：按一下暂停 / 继续，转动换笔法。刚贴完：转动换另一版。其他时候：转动照常滚动页面。', '需要新固件；Studio 没开时，旋钮不会滚动。'],
+      ['scroll', '只管滚动', '出厂的样子：转动滚动页面，按一下切换横竖。', '']].map(([id, name, what, note]) =>
+      `<button class="flow ${cur === id ? 'on' : ''}" data-knobset="${id}" ${busy || !S.kb.read ? 'disabled' : ''}><span class="ds"><b>${name}</b><br>${what}${note ? `<br><small>${note}</small>` : ''}</span></button>`).join('')
+      + (S.kb.read ? cur === 'other' ? '<p class="empty">现在是你自己配的旋钮，选上面任意一个会替换它。</p>' : '' : '<p class="empty">先读取键盘，再选旋钮怎么用。</p>');
   }
   const n = Object.keys(PADS.drafts).length;
   fill('#padsR', `<div style="font:400 13px var(--display);letter-spacing:1px;color:var(--ink-3)">${PADS.sel >= 0 ? 'PAD ' + (PADS.sel + 1) : 'KNOB'}</div>
     <div style="font:26px/1.2 var(--hand)">${k ? esc(k.label) : '旋钮'}</div>
     <div class="sheet" style="overflow:auto;flex:1;min-height:0">${sheet}</div>
     ${PADS.error ? `<p role="alert" style="color:var(--rec)">${esc(PADS.error)}</p>` : ''}
-    <div class="row" style="margin-top:14px"><span style="font:14px var(--hand);color:var(--ink-2);flex:1">${busy ? '正在和键盘通信…' : n ? `改了 ${n} 个 PAD，还没同步` : S.kb.read ? '跟键盘是同步的' : '还没读取键盘'}</span>
+    <div class="row" style="margin-top:14px"><span style="font:14px var(--hand);color:var(--ink-2);flex:1">${busy ? '正在和键盘通信…' : n ? `改了 ${n} 处，还没同步` : S.kb.read ? '跟键盘是同步的' : '还没读取键盘'}</span>
       ${n ? `<button class="btn sm" id="padUndo" ${busy ? 'disabled' : ''}>撤销草稿</button>` : ''}
       <button class="stamp fill" id="padSync" ${n && S.kb.read && !busy ? '' : 'disabled'}>SYNC</button></div>`);
   $('#hwPads').onclick = e => { const c = e.target.closest('[data-k]'); if (c) { PADS.sel = +c.dataset.k; renderPads(); return; } if (e.target.closest('[data-knob]')) { PADS.sel = -1; renderPads(); } };
@@ -319,6 +369,8 @@ function renderPads() {
   const win = $('#kbWin'); if (win) win.onclick = () => padJob('kbWindows', '已切到 Windows 模式，键盘回读一致');
   const pick = $('#padsR .sheet');
   pick.onclick = e => {
+    const kn = e.target.closest('[data-knobset]');
+    if (kn) { if (kn.dataset.knobset === S.kb.knob) delete PADS.drafts.knob; else PADS.drafts.knob = {action: kn.dataset.knobset}; renderPads(); return; }
     const b = e.target.closest('[data-a]'); if (!b || PADS.sel < 0) return;
     const id = b.dataset.a, meta = S.catalog.actions[id];
     if (id === 'hotkey' || id === 'text') { PADS.drafts[PADS.sel] = {action: id, label: meta.label, kind: 'diy', param: ''}; }
@@ -338,10 +390,20 @@ function renderPads() {
 function parseRules(text) { return (text || '').split('\n').map(l => l.split('=>')).filter(p => p.length === 2 && p[0].trim()).map(p => [p[0].trim(), p[1].trim()]); }
 function renderWords() {
   const rules = parseRules(S.settings && S.settings.rules);
-  fill('#wordsL', `${h2('WORDS', '词库')}<p class="sub">总听错的词，教它一次就记住。左边被红笔划掉的是听错的。</p>
+  const terms = ((S.settings && S.settings.terms) || '').split('\n').filter(Boolean);
+  fill('#wordsL', `${h2('WORDS', '词库')}<p class="sub">人名、产品名写在这里就行。同音的中文、大小写或空格不对的英文，会自动改成你写的样子，AI 改稿时也照着写。</p>
+    <div class="terms">${terms.map((t, i) => `<span class="term">${esc(t)}<button class="act dim" data-rmterm="${i}">×</button></span>`).join('') || '<span class="empty">还没有专有名词</span>'}</div>
+    <div class="row" style="margin:8px 0 18px"><input class="inp" id="termBox" placeholder="例如 DeepSeek、张姗（一次可以粘贴很多行）" style="flex:1"><button class="btn sm fill" id="termAdd">加</button></div>
+    <p class="sub">听得差太远的词，直接告诉它听成什么、写成什么。</p>
     <table class="voc">${rules.map(([a, b], i) => `<tr><td>${esc(a)}</td><td>${esc(b)}</td><td class="n"><button class="act dim" data-rm="${i}">×</button></td></tr>`).join('') || '<tr><td class="empty" style="text-decoration:none">还没有词</td></tr>'}</table>
     <div class="row" style="margin-top:12px"><input class="inp" id="wFrom" placeholder="听成（例如 扣得克斯）" style="flex:1"><span>→</span><input class="inp" id="wTo" placeholder="写成（Codex）" style="flex:1"><button class="btn sm fill" id="wAdd">加</button></div>`);
-  fill('#wordsR', `<div class="sp" data-splat="#FF7EB6|12|80|78|120"></div><div class="sticky" style="transform:rotate(-2deg);max-width:380px"><b>怎么用</b><br>替换在 AI 改稿之前生效，全在本机完成。<br>TAPES 里看到识别错的词，回来加一条就行。</div>`);
+  fill('#wordsR', `<div class="sp" data-splat="#FF7EB6|12|80|78|120"></div><div class="sticky" style="transform:rotate(-2deg);max-width:380px"><b>怎么用</b><br>替换在 AI 改稿之前生效，在本机完成。<br>TAPES 里选中一个词，点「选中的词加进词库」就行。<br><br>写了词库后，用 AI 笔法时，词库里的词（最多 80 个）会跟着这段话一起发给 DeepSeek。</div>`);
+  const saveTerms = async list => { if (await setS('terms', list.join('\n'), '词库存好了')) renderWords(); };
+  const addTerms = text => { const add = text.split(/[\n、,，]/).map(x => x.trim()).filter(Boolean); if (!add.length) return toast('先写一个词', true); saveTerms(terms.concat(add)); };
+  $('#termAdd').onclick = () => addTerms($('#termBox').value);
+  $('#termBox').onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) addTerms(e.target.value); };
+  $('#termBox').onpaste = e => { const text = e.clipboardData.getData('text'); if (text.trim().includes('\n')) { e.preventDefault(); addTerms(text); } };
+  $$('#wordsL [data-rmterm]').forEach(x => x.onclick = () => saveTerms(terms.filter((_, i) => i !== +x.dataset.rmterm)));
   const save = async list => { if (await setS('rules', list.map(([a, b]) => `${a} => ${b}`).join('\n'), '词库存好了')) renderWords(); };
   $('#wAdd').onclick = () => { const a = $('#wFrom').value.trim(), b = $('#wTo').value.trim(); if (!a) return toast('先写听成什么', true); if (a.includes('=>') || b.includes('=>')) return toast('不能包含 =>', true); save(rules.concat([[a, b]])); };
   $$('#wordsL [data-rm]').forEach(x => x.onclick = () => save(rules.filter((_, i) => i !== +x.dataset.rm)));
@@ -362,20 +424,21 @@ function renderLive() {
     <div class="row"><span style="font:15px var(--hand)">虚拟声卡</span><select class="inp" id="cableSel" style="flex:1"><option value="">${cables ? '自动' : '没找到 VB-CABLE（先装）'}</option>${cables}</select></div>`);
   fill('#liveR', `<div style="font:400 18px var(--display);letter-spacing:1px">MIX 声音处理</div>
     ${chk('meeting_mute_on_dictation', '说话记笔记时，会议自动静音', '开会时口述笔记，对方听不到')}
-    ${chk('agc', '自动增益', '离键盘远近音量一致')}
     ${chk('echo', '回声消除', '音箱声音进麦时再开')}
-    <div class="row" style="margin:6px 0 10px"><span style="font:15px var(--hand)">降噪</span><select class="inp" id="nsSel">${ns.map((n, i) => `<option value="${i}" ${+st.ns === i ? 'selected' : ''}>${n}</option>`).join('')}</select><span style="font:12px var(--ui);color:var(--ink-3)">下次开播 / 开麦生效</span></div>
+    <table class="trig"><tr><td></td><td>降噪</td><td>自动增益</td></tr>
+      ${[['会议', 'meeting_ns', 'meeting_agc'], ['听写', 'ns', 'agc']].map(([name, n, a]) => `<tr><td>${name}</td><td><select class="inp" data-num="${n}">${ns.map((x, i) => `<option value="${i}" ${+st[n] === i ? 'selected' : ''}>${x}</option>`).join('')}</select></td><td>${chk(a, st[a] ? '开' : '关')}</td></tr>`).join('')}</table>
+    <p style="font:12px var(--ui);color:var(--ink-3)">腾讯会议、Zoom 自己也会降噪和调音量，两边都开重了，声音会发闷、忽大忽小。会议默认轻度、不加增益。下次开播 / 开麦生效。</p>
     <div style="font:400 18px var(--display);letter-spacing:1px;margin-top:10px">腾讯会议这样设</div>
-    <p class="sub">1. 麦克风选 <b>CABLE Output</b><br>2. 扬声器保持 <b>蓝牙音箱</b><br>3. <span style="color:var(--rec)">别选</span>音箱自带的麦克风 / 耳机，不然音箱会变成电话音质<br>4. 不想经过 Studio：直接选 <b>EasyInput AI Microphone</b>（没有听写静音）</p>`);
+    <p class="sub">1. 麦克风选 <b>CABLE Output</b><br>2. 扬声器保持 <b>蓝牙音箱</b><br>3. <span style="color:var(--rec)">别选</span>音箱自带的麦克风 / 耳机，不然音箱会变成电话音质<br>4. 不想经过 Studio：直接选 <b>EasyInput AI Microphone</b>（没有听写静音）<br>5. 声音还是发闷：把上面「会议」的降噪改成关闭，只留会议软件自己的降噪<br>6. 会议进行中，开麦和收工的提示音会自动关掉</p>`);
   $('#onair').onclick = async () => { const r = await attempt(() => api('meeting', !S.meeting.on)); if (r) { S.meeting = r; renderTop(); renderLive(); } };
   const mb = $('#muteBtn'); if (mb) mb.onclick = async () => { const r = await attempt(() => api('mute')); if (r) { S.meeting = r; renderTop(); renderLive(); } };
   $('#cableSel').onchange = e => setS('cable', e.target.value, '虚拟声卡存好了');
-  $('#nsSel').onchange = e => setS('ns', +e.target.value, '降噪存好了');
+  $$('#liveR [data-num]').forEach(x => x.onchange = () => setS(x.dataset.num, +x.value, '降噪存好了'));
 }
 document.addEventListener('click', async ev => {
   const c = ev.target.closest('[data-set]'); if (!c) return;
   const key = c.dataset.set, on = !c.classList.contains('on');
-  if (await setS(key, on)) c.classList.toggle('on', on);
+  if (await setS(key, on)) { c.classList.toggle('on', on); if (key === 'agc' || key === 'meeting_agc') renderLive(); }
 });
 
 /* ---------- RULES ---------- */
@@ -383,25 +446,34 @@ function renderRules() {
   const st = S.settings || {}, labels = (S.catalog && S.catalog.trigger_labels) || {};
   const mode = st.trigger_mode || 'smart';
   const trig = st.triggers || {};
-  const acts = [['voice', '开麦（默认笔法）'], ['bars', 'BARS 口播稿'], ['edit', 'AI 改选中'], ['again', '再贴一次'], ['mute', '会议静音'], ['none', '不接管']];
-  const names = ['RWIN', 'RALT', 'F13', 'F14', 'F15', 'F16', 'F17'];
+  const acts = [['voice', '开麦（默认笔法）'], ['bars', 'BARS 口播稿'], ['edit', 'AI 改选中'], ['again', '再贴一次'], ['mute', '会议静音'], ['pause', '暂停 / 继续'], ['flow_prev', '上一个笔法'], ['flow_next', '下一个笔法'], ['none', '不接管']];
+  const names = ['RWIN', 'RALT', 'F13', 'F14', 'F15', 'F16', 'F17', 'F18', 'F19', 'F20'];
+  const own = st.apps || {}, exes = [...new Set([...Object.keys(own), ...(st.recent_apps || [])])].slice(0, 14);
+  const optsOf = (list, now) => list.map(([v, l]) => `<option value="${v}" ${(now || '') === v ? 'selected' : ''}>${l}</option>`).join('');
+  const flowOpts = [['', '默认笔法'], ...Object.entries(S.flows).map(([id, f]) => [id, `${f.tag} ${f.name}`])];
+  const pasteOpts = exe => [['', (S.terminals || []).includes(exe) ? '自动（Shift+Insert）' : '默认方式'], ['paste', 'Ctrl+V'], ['shift_insert', 'Shift+Insert'], ['type', '逐字输入']];
   const mics = (S.devices.mics || []).map(m => `<option ${m === st.device ? 'selected' : ''}>${esc(m)}</option>`).join('');
   fill('#rulesL', `<div class="sp" data-splat="#FF7EB6|12|90|84|110"></div>${h2('RULES', '本子的规矩')}
     ${chk('autostart', '开机自动把本子放进托盘')}
     ${chk('sounds', '开麦 KICK，收工 SNARE（提示音）', '从默认扬声器播放，很短')}
+    ${chk('lights', '键盘灯跟着听写走', '录音红、改稿黄、贴好绿、出错闪红；旧固件录音是蓝色')}
+    ${chk('ble_keepalive', '蓝牙麦克风一直连着', '开麦不用等；关掉更省键盘的电')}
     ${chk('auto_enter', '上屏后自动回车', '聊天软件里等于直接发出去，默认关')}
     <div style="font:400 18px var(--display);letter-spacing:1px;margin-top:12px">TRIGGER 触发</div>
     <div class="seg" id="modeSeg" style="max-width:380px;margin:6px 0 4px"><button data-m="smart" class="${mode === 'smart' ? 'on' : ''}">智能</button><button data-m="hold" class="${mode === 'hold' ? 'on' : ''}">按住说</button><button data-m="toggle" class="${mode === 'toggle' ? 'on' : ''}">按一下切换</button></div>
-    <p class="sub">${{smart: '按住超过 0.35 秒 = 按住说，松开收工；点一下 = 一直录，再点一下收工。', hold: '按住说话，松开立刻收工上屏。', toggle: '点一下开麦，再点一下收工，适合一整期口播。'}[mode]} 任何时候按 Esc 作废。</p>
-    <div class="row"><span style="font:15px var(--hand)">上屏方式</span><select class="inp" id="pasteSel"><option value="paste" ${st.paste_mode !== 'type' ? 'selected' : ''}>粘贴（快，原剪贴板会还原）</option><option value="type" ${st.paste_mode === 'type' ? 'selected' : ''}>逐字输入（个别软件不认粘贴时用）</option></select></div>
-    <div class="row" style="margin-top:8px"><span style="font:15px var(--hand)">一段最长</span><select class="inp" id="maxSel">${[5, 10, 30, 60].map(n => `<option value="${n}" ${+st.max_minutes === n ? 'selected' : ''}>${n} 分钟</option>`).join('')}</select></div>`);
+    <p class="sub">${{smart: '按住超过 0.35 秒 = 按住说，松开收工；点一下 = 一直录，再点一下收工。', hold: '按住说话，松开立刻收工上屏。', toggle: '点一下开麦，再点一下收工，适合一整期口播。'}[mode]} 录音时按 Esc 作废；AI 改稿时按 Esc 直接贴原话。</p>
+    <div class="row"><span style="font:15px var(--hand)">上屏方式</span><select class="inp" id="pasteSel"><option value="paste" ${st.paste_mode !== 'type' ? 'selected' : ''}>粘贴（快，原剪贴板会还原）</option><option value="shift_insert" ${st.paste_mode === 'shift_insert' ? 'selected' : ''}>Shift+Insert（终端常用）</option><option value="type" ${st.paste_mode === 'type' ? 'selected' : ''}>逐字输入（个别软件不认粘贴时用）</option></select></div>
+    <div class="row" style="margin-top:8px"><span style="font:15px var(--hand)">一段最长</span><select class="inp" id="maxSel">${[5, 10, 30, 60].map(n => `<option value="${n}" ${+st.max_minutes === n ? 'selected' : ''}>${n} 分钟</option>`).join('')}</select></div>
+    <div class="row" style="margin-top:8px"><span style="font:15px var(--hand)">识别语言</span><select class="inp" id="langSel">${optsOf(Object.entries(LANGS), st.asr_language)}</select><span style="font:12px var(--ui);color:var(--ink-3)">总被听成别的语言时再固定；TAPES 里可以拿同一段录音对比</span></div>
+    <div style="font:400 18px var(--display);letter-spacing:1px;margin-top:14px">APPS 每个软件自己的规矩</div>
+    ${exes.length ? `<table class="trig">${exes.map(x => `<tr><td>${esc(x)}</td><td><select class="inp" data-app="${esc(x)}" data-f="flow">${optsOf(flowOpts, (own[x] || {}).flow)}</select></td><td><select class="inp" data-app="${esc(x)}" data-f="paste">${optsOf(pasteOpts(x), (own[x] || {}).paste)}</select></td></tr>`).join('')}</table>` : '<p class="sub">在哪个软件里听写过，它就会出现在这里。</p>'}`);
   fill('#rulesR', `<div style="font:400 18px var(--display);letter-spacing:1px">MIC 开麦用哪个麦克风</div>
-    <select class="inp" id="micSel" style="width:100%;margin:6px 0 4px"><option value="">自动（插着 USB 用 EasyInput，否则蓝牙键盘麦克风）</option>${mics}</select>
+    <select class="inp" id="micSel" style="width:100%;margin:6px 0 4px"><option value="">自动（键盘 USB → 键盘蓝牙 → Windows 默认麦克风）</option>${mics}</select>
     <div style="font:400 18px var(--display);letter-spacing:1px;margin-top:14px">KEYS 接管哪些键</div>
     <table class="trig">${names.map(n => `<tr><td>${esc(labels[n] || n)}</td><td><select class="inp" data-trig="${n}">${acts.map(([a, l]) => `<option value="${a}" ${(trig[n] || 'none') === a ? 'selected' : ''}>${l}</option>`).join('')}</select></td></tr>`).join('')}</table>
-    <p style="font:12px var(--ui);color:var(--ink-3)">被接管的键不会再传给其他软件。F13–F17 普通键盘上没有，由 PADS 同步后的键盘发出。</p>
+    <p style="font:12px var(--ui);color:var(--ink-3)">被接管的键不会再传给其他软件。F13–F20 普通键盘上没有，由 PADS 同步后的键盘发出。打游戏或远程桌面要用这些键时，在托盘菜单里点「暂停接管按键」。</p>
     <div style="font:400 18px var(--display);letter-spacing:1px;margin-top:14px">TAPES & ENGINE</div>
-    <p class="sub">录音留 <span class="hl">1 天</span>，文字一直留着。识别全在本机（SenseVoice + Zipformer）；只有 CLEAN / BARS 等笔法才发给 DeepSeek。</p>
+    <p class="sub">录音留 <span class="hl">1 天</span>，文字一直留着。识别全在本机（SenseVoice + Zipformer）；只有长一点的 CLEAN 和其他笔法才把文字发给 DeepSeek，录音从不离开电脑。</p>
     <div class="row"><button class="btn sm" id="openData">打开数据文件夹</button><span style="font:12px var(--ui);color:var(--ink-3)">BabeaT Studio ${esc(S.version)}</span></div>`);
   $('#modeSeg').onclick = async e => { const b = e.target.closest('button'); if (b && await setS('trigger_mode', b.dataset.m, '触发方式改好了')) renderRules(); };
   $('#pasteSel').onchange = e => setS('paste_mode', e.target.value, '上屏方式改好了');
@@ -410,6 +482,12 @@ function renderRules() {
   $$('#rulesR [data-trig]').forEach(sel => sel.onchange = async () => {
     const map = Object.assign({}, S.settings.triggers); map[sel.dataset.trig] = sel.value;
     await setS('triggers', map, '按键接管改好了');
+  });
+  $('#langSel').onchange = e => setS('asr_language', e.target.value, '识别语言改好了');
+  $$('#rulesL [data-app]').forEach(sel => sel.onchange = async () => {
+    const map = Object.assign({}, S.settings.apps), x = sel.dataset.app;
+    map[x] = Object.assign({}, map[x], {[sel.dataset.f]: sel.value || null});
+    await setS('apps', map, `${x} 的规矩改好了`);
   });
   $('#openData').onclick = () => attempt(() => api('openData'));
 }
@@ -424,19 +502,21 @@ function onEvent(kind, json) {
     const h = pending[p.id]; if (!h) return; delete pending[p.id];
     return p.ok ? h.res(p.data) : h.rej(new Error(p.error || '操作失败'));
   }
-  if (kind === 'session' && ['done', 'warn', 'cancelled'].includes(p.state)) { refreshToday(); if (current === 'tapes') TAPES.load(); }
+  if (kind === 'history' || (kind === 'switch' && p.state === 'done') || (kind === 'session' && ['done', 'warn', 'cancelled', 'error'].includes(p.state))) { refreshToday(); if (current === 'tapes') TAPES.load(); }
   else if (kind === 'engine') { S.engine = p; renderTop(); if (current === 'today') renderToday(); }
   else if (kind === 'meeting') { S.meeting = p; renderTop(); if (current === 'live') renderLive(); if (p.error) toast(p.error, true); }
   else if (kind === 'meeting_level') { const l = $('#lv'); if (l) l.style.width = Math.round(Math.min(1, p.v * 1.6) * 100) + '%'; }
   else if (kind === 'keyboard') { S.kb = p; renderTop(); if (current === 'pads' || current === 'today') RENDER[current](); }
   else if (kind === 'settings') { S.settings = p; }
+  else if (kind === 'battery') { S.kb.battery = p; renderTop(); }
+  else if (kind === 'link') { S.kb.link = p.state; renderTop(); }
   else if (kind === 'nav') { showTab(p.page); }
 }
 
 function boot() {
   api('boot').then(b => {
     Object.assign(S, {settings: b.settings, flows: b.flows, editPrompt: b.edit_prompt, today: b.today, meeting: b.meeting,
-      engine: b.engine, kb: b.keyboard, devices: b.devices, catalog: b.catalog, version: b.version});
+      engine: b.engine, kb: b.keyboard, devices: b.devices, catalog: b.catalog, terminals: b.terminals, version: b.version});
     renderTop(); showTab(b.nav || current); decorate(document);
   }).catch(e => toast('启动失败：' + e.message, true));
 }

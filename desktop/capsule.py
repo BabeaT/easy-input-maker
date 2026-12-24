@@ -60,6 +60,9 @@ class Capsule(QWidget):
         self.levels = [0.0] * 18
         self.level = 0.0
         self.t0 = time.monotonic()
+        self.paused_at = None
+        self.waiting = ""       # replaces the level meter while there is no sound yet
+        self.place = None       # (x, y) in the target window; decides the screen
         self.burst_at = None
         self.splat = []
         self.anim = QTimer(self)
@@ -71,8 +74,9 @@ class Capsule(QWidget):
         self._noactivate_done = False
 
     # ---------- public API ----------
-    def start(self, tag, hint):
+    def start(self, tag, hint, place=None):
         self.hider.stop()
+        self.place, self.paused_at, self.waiting = place, None, ""
         self.state, self.tag, self.hint, self.preview, self.msg = "rec", tag, hint, "", ""
         self.levels = [0.0] * 18
         self.t0 = time.monotonic()
@@ -81,6 +85,23 @@ class Capsule(QWidget):
 
     def set_hint(self, hint):
         self.hint = hint
+        self.update()
+
+    def set_tag(self, tag):
+        self.tag = tag
+        self.update()
+
+    def set_paused(self, on):
+        now = time.monotonic()
+        if on and self.paused_at is None:
+            self.paused_at = now
+        elif not on and self.paused_at is not None:
+            self.t0 += now - self.paused_at  # the clock shows recorded time
+            self.paused_at = None
+        self.update()
+
+    def set_waiting(self, text):
+        self.waiting = text
         self.update()
 
     def set_level(self, v):
@@ -124,7 +145,7 @@ class Capsule(QWidget):
         self.hide_now()
 
     def _show(self):
-        screen = QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
+        screen = self._screen() or QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
         g = screen.availableGeometry()
         self.move(int(g.center().x() - W / 2), int(g.bottom() - H - 18))
         if not self.isVisible():
@@ -132,6 +153,18 @@ class Capsule(QWidget):
         self._noactivate()
         self.anim.start()
         self.update()
+
+    def _screen(self):
+        """The screen with the window that receives the text. Windows gives
+        physical pixels; Qt places screens in scaled ones."""
+        if not self.place:
+            return None
+        x, y = self.place
+        for screen in QGuiApplication.screens():
+            g, k = screen.geometry(), screen.devicePixelRatio()
+            if g.x() <= x < g.x() + g.width() * k and g.y() <= y < g.y() + g.height() * k:
+                return screen
+        return None
 
     def _noactivate(self):
         if self._noactivate_done or not sys.platform.startswith("win"):
@@ -245,6 +278,21 @@ class Capsule(QWidget):
 
     def _paint_rec(self, p, tape, x):
         cy = tape.center().y()
+        if self.paused_at is not None or self.waiting:
+            p.setPen(Qt.NoPen)
+            p.setBrush(YELLOW)
+            if self.paused_at is not None:
+                p.drawRect(QRectF(x, cy - 7, 4, 14))
+                p.drawRect(QRectF(x + 8, cy - 7, 4, 14))
+            else:
+                k = 0.5 + 0.5 * math.sin(time.monotonic() * 5)
+                p.drawEllipse(QPointF(x + 6, cy), 3 + 3 * k, 3 + 3 * k)
+            p.setPen(PAPER)
+            p.setFont(self._font(self.hand, 17))
+            p.drawText(QRectF(x + 24, tape.top(), tape.right() - x - 90, tape.height()),
+                       Qt.AlignVCenter | Qt.AlignLeft, "暂停了" if self.paused_at is not None else self.waiting)
+            self._paint_clock(p, tape)
+            return
         pulse = 0.75 + 0.25 * math.sin(time.monotonic() * 6)
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(255, 59, 47, int(90 * pulse)))
@@ -259,7 +307,11 @@ class Capsule(QWidget):
             h = 3 + v * 22
             p.setBrush(PAPER if i % 3 == 2 else ACID)
             p.drawRect(QRectF(bx + i * 8, cy + 11 - h, 5, h))
-        secs = int(time.monotonic() - self.t0)
+        self._paint_clock(p, tape)
+
+    def _paint_clock(self, p, tape):
+        cy = tape.center().y()
+        secs = int((self.paused_at or time.monotonic()) - self.t0)
         p.setPen(QColor("#B9B2A4"))
         p.setFont(self._font(self.mono, 13))
         p.drawText(QRectF(tape.right() - 64, cy - 12, 56, 24), Qt.AlignVCenter | Qt.AlignRight,

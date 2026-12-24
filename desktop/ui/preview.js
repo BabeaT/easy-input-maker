@@ -12,14 +12,15 @@
 
   const FLOWS = {
     raw: {tag: 'RAW', name: '原话', desc: '只划掉口头禅，全在本地，不上网', prompt: null},
-    clean: {tag: 'CLEAN', name: '润色', desc: '改错字、补标点，意思一个字不动', prompt: '修正下面口述里的错字、标点和口头禅。保留原意、语气和专有名词，不要增删观点。只返回修改后的正文。\n{{voice}}'},
+    clean: {tag: 'CLEAN', name: '润色', desc: '改错字、补标点，意思一个字不动；短句留在本机直接上屏', prompt: '修正下面口述里的错字、标点和口头禅。保留原意、语气和专有名词，不要增删观点。只返回修改后的正文。\n{{voice}}'},
     bars: {tag: 'BARS', name: '口播稿', desc: '按停顿分行，留住口语感', prompt: '把下面的口述整理成口播稿：\n- 去掉口头禅和重复，保留我的语气和口语感\n- 按说话的停顿分行，每行不超过 20 个字\n- 不添加我没说过的观点、数据或承诺\n只返回稿子正文，不要标题和解释。\n{{voice}}'},
     remix: {tag: 'REMIX', name: '翻译', desc: '说中文，出英文', prompt: 'Translate the following into natural, concise English. Keep product names. Return only the translation.\n{{voice}}'},
     dm: {tag: 'DM', name: '微信回复', desc: '短、自然、不乱许诺', prompt: '把下面的话整理成一条自然、简短的微信回复，保持原意，不添加承诺。只返回回复内容。\n{{voice}}'},
   };
   const ACTIONS = {
     voice: ['开麦说话', 'voice'], bars: ['BARS 口播稿', 'voice'], edit: ['AI 改选中', 'voice'],
-    again: ['再贴一次', 'studio'], mute: ['会议静音', 'studio'],
+    again: ['再贴一次', 'studio'], mute: ['会议静音', 'studio'], pause: ['暂停 / 继续录音', 'studio'],
+    flow_prev: ['上一个笔法', 'studio'], flow_next: ['下一个笔法', 'studio'],
     copy: ['复制', 'native'], paste: ['粘贴', 'native'], select_all: ['全选', 'native'], undo: ['撤销', 'native'],
     enter: ['回车', 'native'], backspace: ['退格', 'native'],
     hotkey: ['快捷键…', 'diy'], text: ['固定文字…', 'diy'], none: ['空着', 'diy'],
@@ -46,10 +47,12 @@
     settings: {trigger_mode: 'smart', default_flow: 'clean', paste_mode: 'paste', auto_enter: false, sounds: true, autostart: false,
       max_minutes: 30, meeting_mute_on_dictation: true, device: '', cable: '', ns: 2, agc: true, echo: false, delay: 100,
       rules: '扣得克斯 => Codex\n巴比特 => BabeaT', prompts: {}, onboarded: true,
-      triggers: {F13: 'voice', F14: 'bars', F15: 'edit', F16: 'again', F17: 'mute', RWIN: 'voice', RALT: 'voice'},
-      ai_url: 'https://api.deepseek.com/chat/completions', ai_model: 'deepseek-chat', ai_key: false},
+      triggers: {F13: 'voice', F14: 'bars', F15: 'edit', F16: 'again', F17: 'mute', F18: 'pause', F19: 'flow_prev', F20: 'flow_next', RWIN: 'voice', RALT: 'voice'},
+      ai_url: 'https://api.deepseek.com/chat/completions', ai_model: 'deepseek-chat', ai_key: false,
+      terms: 'BabeaT\nDeepSeek\n张姗', local_max_chars: 30, asr_language: 'auto', lights: true, ble_keepalive: true, meeting_ns: 1, meeting_agc: false,
+      apps: {'wechat.exe': {flow: 'dm', paste: null}}, recent_apps: ['wechat.exe', 'code.exe', 'windowsterminal.exe']},
     meeting: {on: false, on_air: false, muted: false},
-    kb: {usb: 1, read: false, platform: null, keys: null, busy: false},
+    kb: {usb: 1, read: false, platform: null, keys: null, busy: false, knob: null, link: 'off', battery: {percent: 82, usb: true, low: false}},
   };
   const factoryKeys = () => [['voice', '开麦（出厂 · 右 Win）', 'voice'], ['enter', '回车', 'native'], ['voice', '开麦（出厂 · 右 Alt）', 'voice'],
     ['backspace', '退格', 'native'], ['select_all', '全选', 'native'], ['copy', '复制', 'native'], ['paste', '粘贴', 'native'], ['undo', '撤销', 'native']]
@@ -75,12 +78,12 @@
   let levelTimer = null;
 
   const API = {
-    boot: () => ({version: '2.0.0-p0 · 浏览器预览', nav: location.hash.slice(1) || null, engine: {state: 'ready', msg: ''},
+    boot: () => ({version: '2.1.0 · 浏览器预览', terminals: ['windowsterminal.exe'], nav: location.hash.slice(1) || null, engine: {state: 'ready', msg: ''},
       settings: S2.settings, flows: FLOWS, edit_prompt: '按照我的口头指令修改下面这段文字。只返回修改后的完整文字，不要解释。\n指令：{{voice}}\n文字：\n{{selection}}',
       meeting: S2.meeting, keyboard: S2.kb, today: today(),
       devices: {mics: ['EasyInput AI Microphone', '麦克风阵列 (Realtek)', 'BabeaT Studio · 蓝牙键盘麦克风'], cables: ['CABLE Input (VB-Audio Virtual Cable)']},
       catalog: {actions: Object.fromEntries(Object.entries(ACTIONS).map(([k, [label, kind]]) => [k, {label, kind}])),
-        categories: [['VOICE 语音', ['voice', 'bars', 'edit']], ['STUDIO', ['again', 'mute']],
+        categories: [['VOICE 语音', ['voice', 'bars', 'edit']], ['STUDIO', ['again', 'mute', 'pause', 'flow_prev', 'flow_next']],
           ['NATIVE 键盘原生', ['copy', 'paste', 'select_all', 'undo', 'enter', 'backspace']], ['DIY', ['hotkey', 'text', 'none']]],
         trigger_labels: {RWIN: '右 Win（出厂 KEY1）', RALT: '右 Alt（出厂 KEY3 / 电脑键盘）'}}}),
     today,
@@ -103,15 +106,21 @@
     },
     mute: () => { S2.meeting.muted = !S2.meeting.muted; return S2.meeting; },
     devices: () => API.boot().devices,
-    kbRead: () => Object.assign(S2.kb, {read: true, platform: 'macos', keys: factoryKeys()}),
+    kbRead: () => Object.assign(S2.kb, {read: true, platform: 'macos', keys: factoryKeys(), knob: 'scroll'}),
     kbSync: ([drafts]) => {
       for (const [i, d] of Object.entries(drafts)) {
+        if (i === 'knob') { S2.kb.knob = d.action; continue; }
         const label = d.action === 'hotkey' ? d.param : d.action === 'text' ? '固定文字' : ACTIONS[d.action][0];
         S2.kb.keys[+i] = {index: +i, action: d.action, label, kind: ACTIONS[d.action][1], param: d.param};
       }
       return S2.kb;
     },
     kbWindows: () => Object.assign(S2.kb, {platform: 'windows'}),
+    reloadEngine: () => ({state: 'ready', msg: ''}),
+    pasteEntry: () => { throw new Error('预览模式不能贴到别的窗口'); },
+    exportDay: () => { throw new Error('预览模式不写文件'); },
+    addTerm: ([w]) => { S2.settings.terms += '\n' + w; return S2.settings; },
+    compareLanguage: ([id]) => ['auto', 'zh', 'yue', 'en'].map(language => ({language, text: find(id).raw})),
     openData: () => { throw new Error('预览模式没有数据文件夹'); },
   };
   window.previewApi = (method, args) => new Promise((res, rej) => setTimeout(() => {

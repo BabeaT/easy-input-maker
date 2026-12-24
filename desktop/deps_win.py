@@ -6,6 +6,7 @@ from pathlib import Path
 import numpy as np
 
 import audio_engine as audio
+import ble_link
 import flows
 import inserter
 import keyboard_link as board
@@ -19,9 +20,12 @@ RUN_NAME = "BabeaT Studio"
 
 
 class WinDeps:
+    def __init__(self, on_link=None):
+        self.link = ble_link.Link(on_link)
+
     # ---------- engine / errors ----------
-    def recognizer(self):
-        return Recognizer()
+    def recognizer(self, language="auto"):
+        return Recognizer(language)
 
     def message(self, exc, fallback):
         from services import StudioError
@@ -32,8 +36,11 @@ class WinDeps:
         return fallback
 
     # ---------- audio ----------
-    def capture(self, *args, **kwargs):
-        return audio.capture(*args, **kwargs)
+    def capture(self, name, stop, options, meter, **kwargs):
+        return audio.capture(name, stop, dict(options, link=self.link), meter, **kwargs)
+
+    def is_wireless(self, source):
+        return source == wireless.SOURCE
 
     def devices(self):
         devs = audio.wasapi_devices()
@@ -43,10 +50,15 @@ class WinDeps:
                   if d["max_output_channels"] and d["name"].lower().startswith("cable input (vb-audio")]
         return dict(mics=mics, cables=cables)
 
-    def default_source(self):
-        mics = self.devices()["mics"]
-        usb = [m for m in mics if "EasyInput AI Microphone" in m]
-        return usb[0] if len(usb) == 1 else wireless.SOURCE
+    def default_source(self, from_pad=False):
+        """EasyInput over USB, else over Bluetooth when the keyboard is known
+        to be awake, else the Windows default microphone."""
+        usb = [m for m in self.devices()["mics"] if "EasyInput AI Microphone" in m]
+        if len(usb) == 1:
+            return usb[0]
+        if from_pad or self.link.ready:
+            return wireless.SOURCE
+        return audio.default_microphone() or wireless.SOURCE
 
     def default_cable(self):
         cables = self.devices()["cables"]
@@ -62,8 +74,34 @@ class WinDeps:
     def insert(self, text, target, mode, enter):
         return inserter.insert(text, target, mode, enter)
 
-    def copy_selection(self):
-        return inserter.copy_selection()
+    def place(self, target):
+        """Centre of a window in screen pixels, or None."""
+        import win32gui
+        try:
+            left, top, right, bottom = win32gui.GetWindowRect(target["hwnd"])
+        except Exception:
+            return None
+        return ((left + right) // 2, (top + bottom) // 2) if left > -30000 else None  # not minimised
+
+    def blocked(self, target):
+        return inserter.blocked(target)
+
+    def replace_last(self, text, target, mode):
+        return inserter.replace_last(text, target, mode)
+
+    def scroll(self, step, horizontal):
+        inserter.scroll(step, horizontal)
+
+    def copy_selection(self, target=None):
+        return inserter.copy_selection(exe=(target or {}).get("exe", ""))
+
+    def documents(self):
+        from win32com.shell import shell, shellcon
+        return Path(shell.SHGetFolderPath(0, shellcon.CSIDL_PERSONAL, None, 0))
+
+    def reveal(self, path):
+        import subprocess
+        subprocess.Popen(["explorer", "/select,", str(path)])
 
     def set_clipboard(self, text):
         inserter.set_text(text, private=False)
@@ -112,9 +150,33 @@ class WinDeps:
     def usb_keyboards(self):
         return board.usb_keyboards()
 
+    def light(self, payload):
+        usb = board.usb_keyboards()
+        if len(usb) == 1:
+            board.set_light(usb[0]["path"], payload)
+        else:
+            self.link.show_light(payload)
+
+    def battery(self, path=None):
+        """Percent or None. ``path``: USB keyboard, otherwise Bluetooth."""
+        return board.read_battery(path) if path else board.battery(self.link.read_status())
+
+    def keep_link(self, on):
+        self.link.set_keep(on)
+
+    def link_state(self):
+        return self.link.state
+
+    def close(self):
+        self.link.close()
+
     def decode_keys(self, data):
         _, keys = board.configuration(data)
         return [dict(index=i, **padmap.decode(keys[name]["press"])) for i, name in enumerate(board.KEY_NAMES)]
+
+    def decode_knob(self, data):
+        doc, _ = board.configuration(data)
+        return padmap.decode_knob(doc["profiles"][0]["encoder"])
 
     def kb_export(self, path):
         return board.export_config(path)

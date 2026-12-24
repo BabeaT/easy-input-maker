@@ -61,5 +61,70 @@ class HistoryTests(unittest.TestCase):
         self.assertIn(today.day, self.h.days(today.year, today.month))
 
 
+class RecordingTests(unittest.TestCase):
+    PCM = b"\x10\x00" * 16000
+
+    def test_streamed_recording(self):
+        with tempfile.TemporaryDirectory() as d:
+            h = History(d)
+            rec = h.begin(app="记事本", flow="clean")
+            rec.write(self.PCM)
+            rec.checkpoint("说到一半")
+            self.assertEqual(h.list(), [])  # not shown until finished
+            rec.finish(raw="原话", text="改好", status="done", flow="clean", latency_ms=5)
+            e = h.get(rec.id)
+            self.assertEqual((e["raw"], e["text"], e["status"], e["duration"]), ("原话", "改好", "done", 1.0))
+            self.assertEqual(h.read_pcm(rec.id), self.PCM)
+            other = h.begin()
+            other.discard()
+            self.assertIsNone(h.get(other.id))
+            self.assertFalse(other.path.exists())
+            h.close()
+
+    def test_crash_recovery(self):
+        with tempfile.TemporaryDirectory() as d:
+            h = History(d)
+            rec, empty = h.begin(app="Word"), h.begin()
+            rec.write(self.PCM * 3)
+            rec.checkpoint("前两句")
+            rec.file.flush()
+            h.close()  # the process dies here: no finish(), WAV header still says 0 bytes
+            again = History(d)
+            self.assertEqual(again.recovered, [rec.id])
+            e = again.get(rec.id)
+            self.assertEqual((e["status"], e["text"], e["duration"]), ("recovered", "前两句", 3.0))
+            self.assertEqual(again.read_pcm(rec.id), self.PCM * 3)
+            self.assertIsNone(again.get(empty.id))
+            again.recovered_text(rec.id, "全部内容")
+            self.assertEqual(again.get(rec.id)["text"], "全部内容")
+            again.close()
+            rec.file.close(); empty.file.close()
+
+
+class ExportTests(unittest.TestCase):
+    def test_markdown_and_docx(self):
+        import zipfile
+        from pathlib import Path
+        from xml.dom import minidom
+        import exporter
+        base = dict(raw="", status="done")
+        entries = [dict(base, ts=2, time="10:02", app="A & <B>", text="第一行\n第二行\x07"),
+                   dict(base, ts=1, time="10:01", app="", text="先说的"),
+                   dict(base, ts=3, time="10:03", app="", text="不要", status="cancel")]
+        with tempfile.TemporaryDirectory() as d:
+            md = exporter.export(Path(d), "2026-12-24", entries, "md").read_text(encoding="utf-8")
+            self.assertLess(md.index("先说的"), md.index("第一行  \n第二行"))
+            self.assertNotIn("不要", md)
+            first = exporter.export(Path(d), "2026-12-24", entries, "docx")
+            second = exporter.export(Path(d), "2026-12-24", entries, "docx")
+            self.assertNotEqual(first, second)
+            with zipfile.ZipFile(first) as z:
+                for name in z.namelist():
+                    minidom.parseString(z.read(name))
+                self.assertIn("A &amp; &lt;B&gt;", z.read("word/document.xml").decode())
+            with self.assertRaises(ValueError):
+                exporter.export(Path(d), "x", [], "md")
+
+
 if __name__ == "__main__":
     unittest.main()

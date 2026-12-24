@@ -35,13 +35,15 @@ from PySide6.QtGui import QAction, QActionGroup, QColor, QFontDatabase, QIcon, Q
 from PySide6.QtNetwork import QLocalServer, QLocalSocket  # noqa: E402
 from PySide6.QtWidgets import QApplication, QMainWindow, QMenu, QSystemTrayIcon  # noqa: E402
 
+import apps  # noqa: E402
 import flows  # noqa: E402
 import padmap  # noqa: E402
 import voice_core as core  # noqa: E402
 from capsule import Capsule  # noqa: E402
 from machine import VOICE_ACTIONS, DictationMachine  # noqa: E402
 
-VERSION = "2.0.0-p0"
+VERSION = "2.1.0"
+FREE_WEB_MS = 60_000  # the closed book gives its web engine memory back after this
 APP_KEY = "BabeaT-Studio-2"
 FONTS = HERE / "ui" / "fonts"
 BRAND_ICON = HERE / "ui" / "brand" / "studio.ico"
@@ -55,7 +57,7 @@ def setup_logging():
     handler = RotatingFileHandler(folder / "studio.log", maxBytes=512_000, backupCount=2, encoding="utf-8")
     handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
     log.addHandler(handler)
-    log.setLevel(logging.INFO)
+    log.setLevel(logging.INFO)  # studio.ble inherits this
 
     def hook(kind, exc, tb):  # code locations only, never user text
         log.error("unhandled %s\n%s", kind.__name__, "".join(traceback.format_tb(tb)))
@@ -88,7 +90,7 @@ def tray_icon(state):
 class Pump(QObject):
     """Thread-safe hop from worker / hook threads to the Qt main thread."""
     core = Signal(str, str)
-    key = Signal(str, bool)
+    key = Signal(str, bool, int)
     escape = Signal()
 
 
@@ -125,7 +127,7 @@ class StudioApp:
         from services import Studio
         self.qapp = qapp
         self.pump = Pump()
-        self.deps = WinDeps()
+        self.deps = WinDeps(lambda state: self.pump.core.emit("link", json.dumps({"state": state})))
         self.studio = Studio(lambda k, p: self.pump.core.emit(k, json.dumps(p, ensure_ascii=False, default=str)),
                              self.deps)
         cfg = self.studio.cfg
@@ -136,13 +138,18 @@ class StudioApp:
         self.pump.key.connect(self.on_key)
         self.pump.escape.connect(self.on_escape)
         self.bridge = Bridge(self)
-        self.window = None
+        self.window = self.view = None
         self.pending_nav = None
+        self.freer = QTimer()
+        self.freer.setSingleShot(True)
+        self.freer.timeout.connect(self.free_window)
+        self.takeover = True
         self.tray_state = "off"
         self._build_tray()
-        self.hook = KeyHook(lambda a, d: self.pump.key.emit(a, d), lambda: self.pump.escape.emit(),
-                            lambda: self.machine.recording)
-        self.hook.set_bindings(padmap.bindings(self.studio.triggers()))
+        self.hook = KeyHook(lambda a, d, vk: self.pump.key.emit(a, d, vk), lambda: self.pump.escape.emit(),
+                            lambda: self.studio.session is not None)
+        self.studio.typed_at = lambda: self.hook.last_typed
+        self.apply_bindings()
         try:
             self.hook.start()
         except OSError:
@@ -171,12 +178,18 @@ class StudioApp:
         self.meet_action = QAction("会议麦克风 ON AIR", menu, checkable=True)
         self.meet_action.triggered.connect(self.on_meet_action)
         menu.addAction(self.meet_action)
+        self.pause_keys = QAction("暂停接管按键", menu, checkable=True)
+        self.pause_keys.triggered.connect(self.set_key_pause)
+        menu.addAction(self.pause_keys)
+        self.reload_action = menu.addAction("重新加载模型", lambda: self.safe(self.studio.reload_engine))
+        self.reload_action.setVisible(False)
         menu.addSeparator()
         menu.addAction("打开本子", self.show_window)
         menu.addAction("TAPES 往日", lambda: self.show_window("tapes"))
         menu.addSeparator()
         menu.addAction("退出", self.quit)
         self.menu = menu
+        self.engine_label, self.battery_label = "模型加载中", ""
         self.tray.setContextMenu(menu)
         self.tray.activated.connect(lambda reason: self.show_window()
                                     if reason == QSystemTrayIcon.Trigger else None)
@@ -187,7 +200,25 @@ class StudioApp:
             self.tray_state = state
             self.tray.setIcon(tray_icon(state))
 
+    def tooltip(self):
+        parts = ["BabeaT Studio", "按键接管已暂停" if not self.takeover else self.engine_label, self.battery_label]
+        self.tray.setToolTip(" · ".join(x for x in parts if x))
+
+    def set_key_pause(self, paused):
+        """For games and remote desktops that need these keys themselves."""
+        if paused:
+            self.run(self.machine.force_stop())  # its key would no longer be heard
+        self.takeover = not paused
+        self.apply_bindings()
+        self.tooltip()
+        self.set_tray(self.idle_tray_state())
+
+    def apply_bindings(self):
+        self.hook.set_bindings(padmap.bindings(self.studio.triggers()) if self.takeover else {})
+
     def idle_tray_state(self):
+        if not self.takeover:
+            return "off"
         if self.studio.engine_state != "ready":
             return "off"
         return "live" if self.studio.meeting.running else "ready"
@@ -203,7 +234,16 @@ class StudioApp:
             self.tray.showMessage("BabeaT Studio", self.deps.message(exc, "操作失败"), QSystemTrayIcon.Warning)
 
     # ---------- window ----------
+    def free_window(self):
+        """The web engine keeps a few hundred MB even while hidden."""
+        if self.window is None or self.window.isVisible():
+            return
+        window, self.window, self.view = self.window, None, None
+        window.takeCentralWidget().deleteLater()
+        window.deleteLater()
+
     def show_window(self, page=None):
+        self.freer.stop()
         if self.window is None:
             from PySide6.QtWebChannel import QWebChannel
             from PySide6.QtWebEngineWidgets import QWebEngineView
@@ -212,6 +252,7 @@ class StudioApp:
                 def closeEvent(inner, event):  # noqa: N805
                     event.ignore()
                     inner.hide()
+                    self.freer.start(FREE_WEB_MS)
 
             self.window = Book()
             self.window.setWindowTitle("BabeaT Studio")
@@ -219,16 +260,18 @@ class StudioApp:
             self.window.resize(1320, 880)
             self.window.setMinimumSize(1100, 760)
             view = QWebEngineView(self.window)
-            channel = QWebChannel(view.page())
+            channel = QWebChannel(view.page())  # dies with the page; the bridge stays
             channel.registerObject("studio", self.bridge)
             view.page().setWebChannel(channel)
             view.setContextMenuPolicy(Qt.NoContextMenu)
             view.load(QUrl.fromLocalFile(str(HERE / "ui" / "index.html")))
             self.window.setCentralWidget(view)
             self.view = view
-            self.pending_nav = page or None  # the page asks for it in boot()
-        elif page:
+            self.pending_nav = page if isinstance(page, str) else None  # the page asks for it in boot()
+        elif isinstance(page, str):
             self.bridge.push.emit("nav", json.dumps({"page": page}))
+        if self.window.isMinimized():
+            self.window.showNormal()
         self.window.show()
         self.window.raise_()
         self.window.activateWindow()
@@ -249,29 +292,36 @@ class StudioApp:
             return "一直在录 · 再按一下收工 · Esc 作废"
         return "按住说 · 松开就塞进去 · 点一下可以一直录"
 
-    def on_key(self, action, down):
+    def on_key(self, action, down, vk):
         now = int(time.monotonic() * 1000)
         if action in VOICE_ACTIONS:
             cmds = self.machine.press(action, now) if down else self.machine.release(action, now)
-            self.run(cmds)
+            self.run(cmds, vk in padmap.PAD_KEYS)
         elif down and action == "again":
             threading.Thread(target=self.studio.paste_again, daemon=True).start()
         elif down and action == "mute":
             self.studio.toggle_mute()
+        elif down and action == "pause":
+            self.run(self.machine.toggle_pause())
+        elif down and action in ("flow_prev", "flow_next"):
+            self.studio.turn(1 if action == "flow_next" else -1)
 
     def on_escape(self):
-        self.run(self.machine.cancel())
+        if self.machine.recording:
+            self.run(self.machine.cancel())
+        else:
+            self.studio.cancel()  # recognising or rewriting
 
-    def run(self, cmds):
+    def run(self, cmds, from_pad=False):
         for cmd in cmds:
             if cmd[0] == "start":
                 log.info("dictation start requested")
-                flow = {"bars": "bars", "edit": "edit"}.get(cmd[1], self.studio.cfg.get("default_flow") or "clean")
-                tag = flows.FLOWS.get(flow, {}).get("tag", "EDIT")
-                self.capsule.start(tag, self.hint())
                 self.set_tray("rec")
                 try:
-                    self.studio.start_session(cmd[1])
+                    self.studio.start_session(cmd[1], from_pad)
+                    s = self.studio.session
+                    self.capsule.start(self.tag(s.flow if s else "clean"), self.hint(),
+                                       self.deps.place(s.target) if s and s.target else None)
                 except Exception as exc:
                     log.error("start_session failed\n%s", "".join(traceback.format_tb(exc.__traceback__)))
                     self.studio.session = None
@@ -280,6 +330,10 @@ class StudioApp:
                     self.set_tray(self.idle_tray_state())
             elif cmd[0] == "latched":
                 self.capsule.set_hint(self.hint())
+            elif cmd[0] in ("pause", "resume"):
+                self.studio.pause(cmd[0] == "pause")
+                self.capsule.set_paused(cmd[0] == "pause")
+                self.capsule.set_hint("按一下旋钮继续 · 按开麦键收工 · Esc 作废" if cmd[0] == "pause" else self.hint())
             elif cmd[0] == "stop":
                 log.info("dictation stop requested")
                 self.studio.stop_session()
@@ -287,6 +341,10 @@ class StudioApp:
                 self.set_tray("busy")
             elif cmd[0] == "cancel":
                 self.studio.cancel()
+
+    @staticmethod
+    def tag(flow):
+        return flows.FLOWS.get(flow, {}).get("tag", "EDIT")
 
     def on_capsule_click(self):
         if self.capsule.state == "error":
@@ -308,8 +366,10 @@ class StudioApp:
             return
         if kind == "session":
             st = p.get("state")
-            if st == "busy":
-                c.busy(c.tag, "DeepSeek 正在改稿…")
+            if st == "rec":
+                c.set_tag(self.tag(p.get("flow")))
+            elif st == "busy":
+                c.busy(c.tag, "AI 正在改稿… · Esc 直接贴原话")
             elif st == "done":
                 if p.get("warn"):
                     c.warn("HOLD UP", f'{p["warn"]} · {p.get("chars", 0)} 字')
@@ -319,6 +379,10 @@ class StudioApp:
             elif st == "warn":
                 if p.get("result") == "copied":
                     c.warn("HOLD UP", "窗口换了 · 已复制，Ctrl+V 贴上")
+                elif p.get("result") == "admin":
+                    c.warn("HOLD UP", "这个窗口是管理员身份，贴不进去 · 已复制，Ctrl+V 贴上", 5000)
+                elif p.get("result") == "kept":
+                    c.warn("HOLD UP", p.get("warn") or "没改成，选中的文字没动", 3500)
                 else:
                     c.error("没能输入，文字已留在 TAPES 里")
             elif st == "cancelled":
@@ -327,6 +391,25 @@ class StudioApp:
                 c.warn("…", "没听到你说话", 1500)
             elif st == "error":
                 c.error(p.get("msg") or "听写失败")
+        elif kind == "waking":
+            if c.state == "rec":
+                c.set_waiting(("键盘重连中，刚才说的都留着" if p.get("again") else "键盘唤醒中，稍等再说") if p.get("on") else "")
+        elif kind == "switch":
+            st, tag = p.get("state"), self.tag(p.get("flow"))
+            if st in ("choose", "busy"):
+                c.busy(tag, "换成这个版本…" if st == "choose" else "AI 正在写这个版本…")
+            elif st == "done":
+                c.done(f"换成 {tag} 版了")
+            else:
+                c.warn("HOLD UP", p.get("msg") or "没换成")
+        elif kind == "battery":
+            percent = p.get("percent")
+            self.battery_label = "" if percent is None else f"键盘电量 {percent}%"
+            self.tooltip()
+        elif kind == "hide_window":
+            if self.window is not None:
+                self.window.showMinimized()
+            return
         elif kind == "session_end":
             self.machine.finished()
             self.set_tray(self.idle_tray_state())
@@ -338,6 +421,10 @@ class StudioApp:
                 c.done(f"又塞了一次 · {p.get('chars', 0)} 字")
             elif p.get("result") == "copied":
                 c.warn("HOLD UP", "已复制，Ctrl+V 贴上")
+            elif p.get("result") == "admin":
+                c.warn("HOLD UP", "管理员窗口贴不进去 · 已复制，Ctrl+V 贴上")
+            else:
+                c.error("没贴上，文字还在 TAPES 里")
         elif kind == "engine":
             log.info("model engine state: %s pid=%s", p.get("state", "unknown"), os.getpid())
             if p.get("state") == "error":
@@ -345,7 +432,9 @@ class StudioApp:
             ok = p.get("state") == "ready"
             loading = p.get("state") == "loading"
             label = "引擎就绪" if ok else "模型加载中" if loading else p.get("msg") or "模型不可用"
-            self.tray.setToolTip("BabeaT Studio · " + label)
+            self.engine_label = label
+            self.tooltip()
+            self.reload_action.setVisible(p.get("state") == "error")
             if p.get("state") == "error":
                 self.tray.showMessage("BabeaT Studio", p.get("msg") or "模型不可用", QSystemTrayIcon.Warning)
             if self.tray_state in ("off", "ready", "live"):
@@ -358,12 +447,15 @@ class StudioApp:
                 self.set_tray(self.idle_tray_state())
         elif kind == "settings":
             self.machine.set_mode(p.get("trigger_mode"))
-            self.hook.set_bindings(padmap.bindings(p.get("triggers")))
+            self.apply_bindings()
             for act in self.flow_group.actions():
                 act.setChecked(act.data() == p.get("default_flow"))
         elif kind == "toast":
-            c.warn("…", p.get("msg", ""), 1800)
-        if kind not in ("preview", "level", "ai_delta"):
+            if p.get("kind") in ("battery", "admin") or self.studio.session:
+                self.tray.showMessage("BabeaT Studio", p.get("msg", ""), QSystemTrayIcon.Warning)
+            else:
+                c.warn("…", p.get("msg", ""), 3000)
+        if self.window is not None and kind not in ("preview", "level", "ai_delta"):
             self.bridge.push.emit(kind, payload_json)
 
     # ---------- API for the web UI ----------
@@ -377,7 +469,7 @@ class StudioApp:
                 devices = dict(mics=[], cables=[])
             nav, self.pending_nav = self.pending_nav, None
             return dict(version=VERSION, nav=nav, engine=s.engine_status(), settings=s.public_settings(),
-                        flows=flows.FLOWS, edit_prompt=flows.EDIT_PROMPT, meeting=s.meeting_state(),
+                        flows=flows.FLOWS, edit_prompt=flows.EDIT_PROMPT, terminals=sorted(apps.TERMINALS), meeting=s.meeting_state(),
                         keyboard=s.keyboard_state(), today=s.today(), devices=devices,
                         catalog=dict(actions={k: dict(label=v[0], kind=v[1]) for k, v in padmap.ACTIONS.items()},
                                      categories=padmap.CATEGORIES, trigger_labels=padmap.TRIGGER_LABELS))
@@ -404,6 +496,16 @@ class StudioApp:
             return s.rewrite(int(args[0]), args[1])
         if method == "retranscribe":
             return s.retranscribe(int(args[0]))
+        if method == "reloadEngine":
+            return s.reload_engine()
+        if method == "pasteEntry":
+            return s.paste_entry(int(args[0]))
+        if method == "exportDay":
+            return s.export_day(args[0], args[1])
+        if method == "addTerm":
+            return s.add_term(args[0])
+        if method == "compareLanguage":
+            return s.compare_language(int(args[0]))
         if method == "play":
             path = s.history.audio_path(int(args[0]))
             if not path:

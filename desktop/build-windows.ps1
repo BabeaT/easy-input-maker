@@ -9,6 +9,8 @@ $buildArgs = @(
     '--collect-all', 'sherpa_onnx'
     '--hidden-import', 'bleak.backends.winrt.client'
     '--hidden-import', 'bleak.backends.winrt.scanner'
+    '--hidden-import', 'win32com.shell.shell'
+    '--collect-data', 'pypinyin'
     '--distpath', '../build-studio/dist', '--workpath', '../build-studio/pyinstaller'
     '--specpath', '../build-studio', (Join-Path $PSScriptRoot 'studio_app.py')
 )
@@ -35,3 +37,15 @@ foreach ($dist in Get-ChildItem -LiteralPath $packages -Directory -Filter '*.dis
 tar -a -cf ../build-studio/BabeaTStudio-Windows-x64.zip -C ../build-studio/dist BabeaTStudio
 if ($LASTEXITCODE -ne 0) { throw 'ZIP creation failed' }
 Get-FileHash ../build-studio/BabeaTStudio-Windows-x64.zip
+
+# Optional installer: winget install JRSoftware.InnoSetup
+$iscc = @("${env:ProgramFiles(x86)}/Inno Setup 6/ISCC.exe", "$env:LOCALAPPDATA/Programs/Inno Setup 6/ISCC.exe") |
+    Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+if ($iscc) {
+    $version = & $Python -c "import re; print(re.search(r'^VERSION = .([\d.]+)', open('studio_app.py', encoding='utf-8').read(), re.M).group(1))"
+    & $iscc "/DAppVersion=$version" installer.iss
+    if ($LASTEXITCODE -ne 0) { throw 'Installer creation failed' }
+    Get-FileHash "../build-studio/BabeaTStudio-Setup-$version.exe"
+} else {
+    Write-Output 'Inno Setup 6 not found: ZIP only, no installer'
+}

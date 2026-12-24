@@ -56,6 +56,19 @@ class SmartModeTests(unittest.TestCase):
         self.assertEqual(m.state, "idle")
 
 
+class PauseTests(unittest.TestCase):
+    def test_pause_latches_a_held_recording(self):
+        m = DictationMachine(HOLD)
+        m.press("voice", 0)
+        self.assertEqual(m.toggle_pause(), [("latched",), ("pause",)])
+        self.assertEqual(m.release("voice", 900), [])
+        self.assertEqual(m.toggle_pause(), [("resume",)])
+        self.assertEqual(m.press("voice", 5000), [("stop",)])
+
+    def test_pause_without_recording_does_nothing(self):
+        self.assertEqual(DictationMachine(SMART).toggle_pause(), [])
+
+
 class HoldAndToggleTests(unittest.TestCase):
     def test_hold_stops_on_release_even_when_short(self):
         m = DictationMachine(HOLD)

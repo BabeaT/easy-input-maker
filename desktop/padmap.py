@@ -1,7 +1,7 @@
 """PADS: map Studio actions to keyboard config values and trigger keys.
 
 Pure logic, safe to import anywhere. Voice and Studio actions are sent by the
-keyboard as F13-F17 (firmware with F13-F24 support) and claimed by the
+keyboard as F13-F20 (firmware with F13-F24 support) and claimed by the
 desktop keyboard hook, so they work the same over USB and Bluetooth.
 Native actions are sent by the keyboard itself and work without Studio.
 """
@@ -13,6 +13,9 @@ ACTIONS = {
     "edit": ("AI 改选中", "voice", {"hotkey": "F15"}),
     "again": ("再贴一次", "studio", {"hotkey": "F16"}),
     "mute": ("会议静音", "studio", {"hotkey": "F17"}),
+    "pause": ("暂停 / 继续录音", "studio", {"hotkey": "F18"}),
+    "flow_prev": ("上一个笔法", "studio", {"hotkey": "F19"}),
+    "flow_next": ("下一个笔法", "studio", {"hotkey": "F20"}),
     "copy": ("复制", "native", "copy"),
     "paste": ("粘贴", "native", "paste"),
     "select_all": ("全选", "native", "select_all"),
@@ -25,7 +28,7 @@ ACTIONS = {
 }
 CATEGORIES = (
     ("VOICE 语音", ("voice", "bars", "edit")),
-    ("STUDIO", ("again", "mute")),
+    ("STUDIO", ("again", "mute", "pause", "flow_prev", "flow_next")),
     ("NATIVE 键盘原生", ("copy", "paste", "select_all", "undo", "enter", "backspace")),
     ("DIY", ("hotkey", "text", "none")),
 )
@@ -38,9 +41,17 @@ FACTORY = {
 TRIGGER_KEYS = {"RWIN": 0x5C, "RALT": 0xA5}
 TRIGGER_KEYS.update({f"F{n}": 0x7C + n - 13 for n in range(13, 25)})
 TRIGGER_LABELS = {"RWIN": "右 Win（出厂 KEY1）", "RALT": "右 Alt（出厂 KEY3 / 电脑键盘）"}
-HOOK_ACTIONS = ("voice", "bars", "edit", "again", "mute")
+HOOK_ACTIONS = ("voice", "bars", "edit", "again", "mute", "pause", "flow_prev", "flow_next")
 DEFAULT_TRIGGERS = {"F13": "voice", "F14": "bars", "F15": "edit", "F16": "again", "F17": "mute",
-                    "RWIN": "voice", "RALT": "voice"}
+                    "F18": "pause", "F19": "flow_prev", "F20": "flow_next", "RWIN": "voice", "RALT": "voice"}
+# Keys only the keyboard itself sends. A normal PC keyboard has no F13-F24.
+PAD_KEYS = {vk for name, vk in TRIGGER_KEYS.items() if name != "RALT"}
+# The knob has two whole setups instead of three separate bindings. "keys" needs
+# firmware that can send a key per detent; older firmware refuses the config.
+KNOBS = {
+    "studio": dict(left={"hotkey": "F19"}, right={"hotkey": "F20"}, press={"hotkey": "F18"}, mode="keys"),
+    "scroll": dict(left="disabled", right="disabled", press="scroll_axis_toggle", mode="scroll"),
+}
 _HOTKEY_KEYS = ("Return", "Tab", "Space", "Esc", "Backspace", "Up", "Down", "Left", "Right")
 
 
@@ -86,6 +97,17 @@ def decode(press):
     if isinstance(press, str) and press.startswith("host_action:"):
         return dict(action="legacy", label="旧版客户端动作", kind="diy", param="")
     return dict(action="other", label="原有动作", kind="diy", param="")
+
+
+def decode_knob(encoder):
+    """Keyboard config ``encoder`` value -> "studio", "scroll" or "other"."""
+    scroll = encoder.get("scroll")
+    mode = scroll.get("mode", "scroll") if isinstance(scroll, dict) else "scroll"
+    for name, want in KNOBS.items():
+        if mode == want["mode"] and encoder.get("press") == want["press"] and (
+                name == "scroll" or all(encoder.get(k) == want[k] for k in ("left", "right"))):
+            return name
+    return "other"
 
 
 def bindings(triggers):

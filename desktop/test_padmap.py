@@ -31,6 +31,13 @@ class PadMapTests(unittest.TestCase):
         self.assertEqual(padmap.decode("host_action:" + "0" * 36)["action"], "legacy")
         self.assertEqual(padmap.decode("scroll_axis_toggle")["action"], "other")
 
+    def test_knob_setups_are_recognized(self):
+        for name, k in padmap.KNOBS.items():
+            encoder = {x: k[x] for x in ("left", "right", "press")} | {"scroll": {"mode": k["mode"]}}
+            self.assertEqual(padmap.decode_knob(encoder), name)
+        self.assertEqual(padmap.decode_knob({"press": "scroll_axis_toggle"}), "scroll")
+        self.assertEqual(padmap.decode_knob({"press": "copy"}), "other")
+
     def test_trigger_bindings(self):
         b = padmap.bindings(padmap.DEFAULT_TRIGGERS)
         self.assertEqual(b[0x7C], "voice")   # F13
