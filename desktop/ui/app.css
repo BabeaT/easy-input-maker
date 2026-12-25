@@ -436,7 +436,7 @@ body.play #playTabs{display:flex}
 .lt b{font:400 15px/1 var(--display);margin-right:6px}.lt em,.mx em,.bp em{font-style:normal}
 .lt::after,.bp[data-track]::after{content:"";position:absolute;left:0;bottom:0;height:4px;width:calc(var(--p,0)*100%);background:var(--acid)}
 .lt[data-state=play],.lt[data-state=dub]{background:#3B4417;color:#fff}.lt[data-state=stop]{color:#8F897E}.lt[data-state=rec]{background:var(--rec);color:#fff}
-#beatPads.tracks .bp{background:linear-gradient(#33302C,#211F1D)}#beatPads.tracks .bp[data-fn]{background:linear-gradient(#4A3A44,#2C2329)}
+/* :where, so that a lit key of any way stays lit */:where(#beatPads.tracks) .bp{background:linear-gradient(#33302C,#211F1D)}:where(#beatPads.tracks) .bp[data-fn]{background:linear-gradient(#4A3A44,#2C2329)}
 #beatPads.tracks .bp b{bottom:31px;font-size:18px}.bp em{position:absolute;left:10px;right:6px;bottom:11px;font:12px/1.2 var(--ui);color:#BDB6A8;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 #beatPads.tracks .bp[data-state=play],#beatPads.tracks .bp[data-state=dub]{background:linear-gradient(#57661B,#343D12)}#beatPads.tracks .bp[data-state=rec]{background:var(--rec)}
 #beatPads.tracks .bp[data-state=play] em,#beatPads.tracks .bp[data-state=rec] em{color:#fff}#beatPads.tracks .bp.hit{background:var(--acid)}#beatPads.tracks .bp.hit em{color:#111}

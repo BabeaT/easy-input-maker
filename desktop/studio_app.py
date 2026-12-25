@@ -43,7 +43,7 @@ import voice_core as core  # noqa: E402
 from capsule import Capsule  # noqa: E402
 from machine import VOICE_ACTIONS, DictationMachine  # noqa: E402
 
-VERSION = "3.0.0"
+VERSION = "3.0.1"
 FREE_WEB_MS = 60_000  # the closed book gives its web engine memory back after this
 APP_KEY = "BabeaT-Studio-2"
 FONTS = HERE / "ui" / "fonts"

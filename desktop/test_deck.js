@@ -42,6 +42,11 @@ const tests = {
       assert(Math.abs(off * beat) < .012, `${style} beat off by ${off * beat}`); assert(Math.abs(bar) < .02, `${style} bar off by ${bar * 4} beats`);
     }
   },
+  'the same speed at every sound card'() { // the first guess is up to a hundredth off here
+    const bpm = 124, bar = 240 / bpm, blocks = [[2], [2, 3], [0, 2, 3], [0, 1, 2, 3], [0, 1, 2, 3, 5], [0, 1, 2, 3, 4, 5, 6], [2, 5], [0, 1, 2, 3, 4, 5, 6], [0, 1, 3, 4], [0, 3]], n = Math.round(bar * 4 * G.SR), all = new Float32Array(n * blocks.length), made = {};
+    blocks.forEach((parts, b) => { for (const p of parts) { const [l, r] = made[p] = made[p] || G.render('house', p, bar); for (let i = 0; i < n; i++) all[b * n + i] += (l[i] + r[i]) / 2; } });
+    for (const rate of [11025, 12000]) { const x = new Float32Array(Math.floor(all.length / G.SR * rate)), w = G.SR / rate; for (let i = 0; i < x.length; i++) { let v = 0; for (let k = 0; k < 4; k++) v += all[Math.floor((i + k / 4) * w)] || 0; x[i] = v / 4; } const t = songTempo(x, rate); assert(Math.abs(t.bpm - bpm) < .01, `${rate}: ${t.bpm}`); assert(Math.abs(t.first % bar) < .03, `${rate}: first beat at ${t.first}`); }
+  },
   'silence and noise do not break it'() { const n = new Float32Array(11025 * 20); assert(Number.isFinite(songTempo(n, 11025).bpm)); let s = 1; const t = songTempo(n.map(() => (s = s * 16807 % 2147483647) / 2147483647 - .5), 11025); assert(t.sure < .3, `sure of noise ${t.sure}`); assert.equal(songTempo(new Float32Array(500), 11025).sure, 0); },
   'the picture'() { const l = new Float32Array(44100).map((_, i) => i < 22050 ? .5 : 0), s = songShape(l, l, 44100); assert.equal(s.top.length, 100); assert.equal(s.top[10], 127); assert.equal(s.top[80], 0); },
 };
