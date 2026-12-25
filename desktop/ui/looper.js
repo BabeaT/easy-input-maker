@@ -22,6 +22,7 @@ class LoopCore {
     if (c.do === 'rec') this.record(c);
     else if (c.do === 'drop') { if (t.state === 'rec') this.tracks[c.i] = this.fresh(); else if (t.state === 'dub') { t.layer = t.mic = null; t.until = 0; t.state = 'play'; } }
     else if (c.do === 'close') this.close(t, c);
+    else if (c.do === 'load') this.load(c);
     else if (c.do === 'dub' && t.base && !t.gone) {
       if (t.layer && t.layerOn) { this.flush(t); t.merge = t.layer; t.merged = 0; }
       t.layer = c.buf; t.layerOn = true; t.layerGain = 1; t.nudge = c.nudge || 0; t.tail = 0; t.state = 'dub'; t.until = c.len ? c.at + c.len : 0; t.mic = c.mic === undefined ? null : {from: c.at, to: c.at + c.len, shift: c.mic, layer: true};
@@ -47,6 +48,8 @@ class LoopCore {
     const size = this.past[0].length;
     for (let f = Math.max(t.from, this.now - size, 0); f < this.now; f++) this.write(t, f, this.past[0][f % size], this.past[1][f % size]);
   }
+  /* A loop made elsewhere. master: only when it sets the length for the others. */
+  load({i, buf, anchor, master, play}) { if (master) this.master = master; const t = this.tracks[i] = this.fresh(); t.base = buf; t.len = buf[0].length; t.anchor = anchor; t.state = play ? 'play' : 'stop'; }
   write(t, frame, l, r) { const k = frame - t.nudge - t.anchor + this.LEAD; if (frame >= t.from && k >= 0 && k < t.base[0].length) { t.base[0][k] += l; t.base[1][k] += r; } }
 
   /* hits: when the pads were struck, to tell an early first beat and a ringing

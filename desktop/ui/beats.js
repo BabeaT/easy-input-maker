@@ -25,7 +25,7 @@ const FX_DEFAULT = ['filter', 'echo', 'space', 'stutter', 'tape', 'crush'];
 const freshFx = () => Object.keys(FX).map(id => ({id, on: FX_DEFAULT.includes(id), opt: Object.fromEntries(Object.entries(FX[id].opts).map(([k, o]) => [k, o[2]]))}));
 /* delay: milliseconds, null until measured; out: the speaker's own delay at that time */
 const freshMic = () => ({device: '', bars: 2, gain: 100, gate: true, hear: false, delay: null, out: 0});
-const freshSetup = () => { const k = SOUNDS.KITS[0]; return {v: 1, kit: k.id, bpm: k.bpm, vol: 85, pads: k.pads.map(p => ({...p})), fx: freshFx(), mine: [], rhythm: 'click', nudge: 0, way: 'easy', style: k.id, mic: freshMic()}; };
+const freshSetup = () => { const k = SOUNDS.KITS[0]; return {v: 1, kit: k.id, bpm: k.bpm, vol: 85, pads: k.pads.map(p => ({...p})), fx: freshFx(), mine: [], rhythm: 'click', nudge: 0, way: 'easy', style: k.id, learned: {}, mic: freshMic()}; };
 
 /* Anything read from disk is repaired rather than trusted. */
 function repairSetup(raw, samples) {
@@ -37,7 +37,7 @@ function repairSetup(raw, samples) {
     .map(f => ({id: f.id, on: !!f.on, opt: Object.fromEntries(Object.entries(FX[f.id].opts).map(([k, o]) => [k, o[1].some(([v]) => v === (f.opt || {})[k]) ? f.opt[k] : o[2]]))}));
   for (const f of base.fx) if (!fx.some(g => g.id === f.id)) fx.push({...f, on: false});
   if (!fx.some(f => f.on)) fx[0].on = true;
-  return {v: 1, kit: String(raw.kit || base.kit), rhythm: ['click', 'beat', 'off'].includes(raw.rhythm) ? raw.rhythm : 'click', nudge: num(raw.nudge, 0, 120, 0), way: WAYS[raw.way] ? raw.way : 'easy', style: GROOVES.STYLES[raw.style] ? raw.style : base.style, mic: (m => ({device: String(m.device || '').slice(0, 200), bars: [1, 2, 4, 8].includes(m.bars) ? m.bars : 2, gain: num(m.gain, 0, 400, 100), gate: m.gate !== false, hear: m.hear === true, delay: m.delay === null || m.delay === undefined ? null : num(m.delay, 0, 600, null), out: num(m.out, 0, 2000, 0)}))(raw.mic || {}),
+  return {v: 1, kit: String(raw.kit || base.kit), rhythm: ['click', 'beat', 'off'].includes(raw.rhythm) ? raw.rhythm : 'click', nudge: num(raw.nudge, 0, 120, 0), way: WAYS[raw.way] ? raw.way : 'easy', style: GROOVES.STYLES[raw.style] ? raw.style : base.style, learned: Object.fromEntries(GROOVES.LESSONS.map(l => [l.id, num((raw.learned || {})[l.id], 0, 4, 0) | 0])), mic: (m => ({device: String(m.device || '').slice(0, 200), bars: [1, 2, 4, 8].includes(m.bars) ? m.bars : 2, gain: num(m.gain, 0, 400, 100), gate: m.gate !== false, hear: m.hear === true, delay: m.delay === null || m.delay === undefined ? null : num(m.delay, 0, 600, null), out: num(m.out, 0, 2000, 0)}))(raw.mic || {}),
     bpm: num(raw.bpm, 50, 200, base.bpm), vol: num(raw.vol, 0, 100, 85), pads: pads(raw.pads, base.pads), fx,
     mine: (Array.isArray(raw.mine) ? raw.mine : []).filter(m => m && m.name).slice(0, 12).map(m => ({id: String(m.id), name: String(m.name).slice(0, 20), bpm: num(m.bpm, 50, 200, 92), pads: pads(m.pads, base.pads)}))};
 }
@@ -135,7 +135,8 @@ function nextFx() {
   if (!B.on) return; if (B.pick) return setLayer(B.back); const held = Object.keys(B.held)[0]; if (held !== undefined) return B.held[held].track ? loopWipe(+held) : clearFx();
   if (L.rec) { B.press = 0; return finishTake(); }
   const now = performance.now(), n = rack().length;
-  if (now - B.press < 350) { B.press = 0; B.cur = (B.cur + n - 1) % n; return openPick(); }
+  if (now - B.press < 350) { B.press = 0; clearTimeout(B.later); if (!WAYS[B.layer].press) B.cur = (B.cur + n - 1) % n; return openPick(); }
+  if (WAYS[B.layer].press) { B.press = now; clearTimeout(B.later); B.later = setTimeout(() => { if (B.on && !B.pick && WAYS[B.layer].press) WAYS[B.layer].press(); }, 340); return; }
   B.press = now; B.cur = (B.cur + 1) % n; paintKnob();
 }
 function clearFx() { for (const f of B.setup.fx) if (amounts()[f.id]) setAmount(f.id, 0); paintKnob(); toast('效果全关了'); }
@@ -183,9 +184,9 @@ const clock = () => B.engine.ctx.currentTime;
 function onLoopState(m) { m.tracks.forEach((s, i) => Object.assign(L.tracks[i], s)); L.master = m.master; const r = L.rec; if (r && r.auto && r.sent && clock() > r.end - .1 && L.tracks[r.i].state === 'play') sungTake(); paintLoops(); }
 const buffers = frames => [new Float32Array(frames), new Float32Array(frames)];
 
-function setLayer(layer) { const was = B.layer; B.pick = false; B.layer = layer; if (layer !== was) B.back = was; renderGrid(); if (B.tab === 'pads' || WAYS[layer].tabs) renderBeatsRight(); }
+function setLayer(layer) { const was = B.layer; if (was !== layer && WAYS[was].leave) WAYS[was].leave(); B.pick = false; B.layer = layer; if (layer !== was) B.back = was; renderGrid(); if (B.tab === 'pads' || WAYS[layer].tabs) renderBeatsRight(); }
 /* Double press: the eight keys choose the way to play for a moment. */
-function openPick() { B.pick = true; renderGrid(); }
+function openPick() { if (WAYS[B.layer].leave) WAYS[B.layer].leave(); B.pick = true; renderGrid(); }
 function pickWay(i) {
   const way = Object.keys(WAYS)[i]; if (i === 7) { B.pick = false; stopEverything(); renderGrid(); return; } if (!way) return;
   if (L.rec) dropTake(); if (way === B.layer) { B.pick = false; renderGrid(); } else { B.setup.way = way; saveBeats(); setLayer(way); }
@@ -197,9 +198,24 @@ function grid(notDemo) {
   if (WAYS.easy.busy()) return WAYS.easy.grid(); const d = B.demo; return d && !notDemo ? {start: d.at - (d.step % 16) * d.len, bar: 16 * d.len} : null;
 }
 
+function readyTrack(i) { const e = B.engine; e.track(i).fx.sliceAt = len => { if (!L.master) return clock(); const s = L.master.start / e.ctx.sampleRate; return s + Math.floor((clock() - s) / len) * len; }; }
+/* Puts ready samples into the first empty track. make(bar seconds) gives a loop of `bars` bars.
+   Returns the track, or -1 when all are full. */
+function toTrack(make, bars, bpm, play) {
+  const i = L.tracks.findIndex(t => t.state === 'empty'), e = B.engine, rate = e.ctx.sampleRate; if (i < 0) { toast('五条轨都满了，先清空一条', true); return -1; }
+  let g = grid(true), master; if (!g) { B.setup.bpm = bpm; e.setBpm(bpm); g = {start: clock() + .06, bar: 240 / bpm}; }
+  const parts = make(g.bar), one = Math.round(g.bar * bars * rate); let buf = e.fit(parts, one), anchor = Math.round(g.start * rate);
+  if (loopEmpty()) { anchor += Math.floor((e.frame(clock()) - anchor) / one) * one; if (anchor < e.frame(clock()) - one) anchor += one; master = {start: anchor, len: one}; }
+  else { // whole rounds of the first track
+    const M = L.master.len, m = Math.max(1, Math.round(M / rate / g.bar)), gcd = (a, b) => b ? gcd(b, a % b) : a, all = m * bars / gcd(m, bars), len = all / m * M; anchor = L.master.start;
+    buf = buf.map(d => { const o = new Float32Array(len); for (let k = 0; k < all / bars; k++) { const at = Math.round(k * len * bars / all); o.set(d.subarray(0, Math.min(d.length, len - at)), at); } return o; });
+  }
+  readyTrack(i); resetTrack(L.tracks[i]); L.cur = i; L.last = [i]; e.loop({do: 'load', i, buf: buf.map(d => d.slice()), anchor, master, play}); return i;
+}
+
 function startTake(i) {
   const e = B.engine, t = L.tracks[i], kind = t.state === 'empty' ? 'rec' : 'dub', first = kind === 'rec' && loopEmpty(), steady = first && B.setup.rhythm !== 'off';
-  e.track(i).fx.sliceAt = len => { if (!L.master) return clock(); const s = L.master.start / e.ctx.sampleRate; return s + Math.floor((clock() - s) / len) * len; };
+  readyTrack(i);
   if (kind === 'rec') { for (const x of first ? L.tracks : [t]) resetTrack(x); } else if (t.amount.tape) { t.amount.tape = 0; e.track(i).fx.set('tape', 0); }
   const r = L.rec = {i, kind, first, steady, hits: [], sent: false, at: 0}; L.cur = i;
   if (L.mic.on) { // the length is fixed beforehand and the take closes by itself: no knob to be heard
@@ -256,7 +272,7 @@ function tapTrack(i) {
   paintKnob();
 }
 function stopTrack(i) { L.cur = i; B.engine.loop({do: 'stop', i}); }
-const sounding = () => !!B.demo || !!L.rec || Object.keys(B.loops).length > 0 || WAYS.easy.busy() || L.tracks.some(t => t.state === 'play' || t.state === 'dub');
+const sounding = () => !!B.demo || !!L.rec || Object.keys(B.loops).length > 0 || Object.values(WAYS).some(w => w.busy && w.busy()) || L.tracks.some(t => t.state === 'play' || t.state === 'dub');
 /* One press and it is quiet: tracks, rhythm, looping pads, echoes. A take in progress is thrown away. */
 function stopEverything() {
   if (!B.on || !B.engine || L.mic.busy) return; if (L.rec) dropTake(); stopDemo();
@@ -420,7 +436,7 @@ function renderGrid() {
 }
 function paintStatus() {
   const el = $('#beatStatus'); if (!el) return; const p = B.play;
-  const kb = p.keys === 'all' ? '键盘接上了。转旋钮调效果，按一下换效果，双击换玩法。' : p.keys === 'pads' ? '键盘的八个键能打。旋钮要新固件才能直接用；现在把鼠标放在这个窗口上转它也行。' : esc(p.note || (B.busy ? '正在给键盘换键位…' : '插上 USB，键盘就能打。'));
+  const kb = p.keys === 'all' ? WAYS[B.layer].press ? '键盘接上了。双击旋钮换玩法。' : '键盘接上了。转旋钮调效果，按一下换效果，双击换玩法。' : p.keys === 'pads' ? '键盘的八个键能打。旋钮要新固件才能直接用；现在把鼠标放在这个窗口上转它也行。' : esc(p.note || (B.busy ? '正在给键盘换键位…' : '插上 USB，键盘就能打。'));
   const how = B.pick ? '按一个键选玩法，再按一下旋钮回去。<b>键 8 全部停止。</b>' : WAYS[B.layer].how ? WAYS[B.layer].how() : L.rec && L.rec.auto ? '数完拍就开始，录满自己接上。不满意<b>按一下旋钮</b>作废。' : L.rec ? '打吧。打完<b>按一下旋钮</b>收住。' : B.layer === 'tracks' ? '点一条轨就开始录，八个键自动变回鼓垫。按住半秒松手是停，按住再转是音量，按住再按旋钮是清空。按住 8 再按旋钮，开关麦克风。' : '八个键就是八个鼓。双击旋钮换玩法。';
   el.innerHTML = `${how}<br>${kb} 电脑键盘：1234 QWER 是键，← → 空格是旋钮，Esc 全停。<br><span id="beatLate"></span>`; paintLatency();
 }

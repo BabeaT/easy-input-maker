@@ -125,7 +125,13 @@ const GROOVES = (() => {
     {id: 'keys', name: '弹一段旋律', kit: 'keys', about: '五声音阶，一串上去再下来', s: '4567012332107654', bpm: [60, 72, 86]},
     {id: 'party', name: '起哄', kit: 'party', about: '底鼓、拍手，再来一声「嘿」', s: '4.5.4.534.5.4.53', bpm: [70, 85, 100]},
   ];
+  /* A lesson as a loop: one bar for eight steps, two for sixteen. */
+  function renderLesson(l, bar) {
+    const steps = lessonSteps(l), kit = S.KITS.find(k => k.id === l.kit), one = bar / 8, len = Math.round(one * steps.length * SR), out = new Float32Array(len);
+    steps.forEach((k, s) => { if (k < 0) return; const p = kit.pads[k], x = sound(p.snd), rate = 2 ** (p.tune / 12), g = (p.vol / 100) ** 1.6 * .9, from = Math.round(s * one * SR), n = Math.min(len, Math.floor((x.length - 1) / rate)); for (let i = 0; i < n; i++) { const at = i * rate, a = Math.floor(at), t = at - a; out[(from + i) % len] += (x[a] * (1 - t) + x[a + 1] * t) * g; } });
+    return [out, out.slice()];
+  }
   const lessonSteps = l => [...l.s].map(c => c === '.' ? -1 : +c);
-  return {PARTS, STYLES, LESSONS, lessonSteps, render, loudness, LEVEL, sound, SR};
+  return {PARTS, STYLES, LESSONS, lessonSteps, renderLesson, render, loudness, LEVEL, sound, SR};
 })();
 if (typeof module !== 'undefined') module.exports = GROOVES;

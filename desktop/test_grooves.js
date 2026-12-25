@@ -20,7 +20,7 @@ for (const kit of S.KITS) {
 assert.strictEqual(G.render('house', 0, 1.7371)[0].length, Math.round(1.7371 * 4 * G.SR));
 for (const l of G.LESSONS) {
   const kit = S.KITS.find(k => k.id === l.kit), steps = G.lessonSteps(l); assert(kit && [8, 16].includes(steps.length), l.id);
-  assert(steps.every(k => k === -1 || kit.pads[k]), l.id); assert(steps[0] >= 0, l.id); assert(l.bpm.length === 3 && l.bpm[0] < l.bpm[2], l.id);
+  assert(steps.every(k => k === -1 || kit.pads[k]), l.id); assert(steps[0] >= 0, l.id); const loop = G.renderLesson(l, 2)[0]; assert.strictEqual(loop.length, G.SR * steps.length / 4); assert(loop.some(v => Math.abs(v) > .3) && loop.every(v => Math.abs(v) < 2), l.id); assert(l.bpm.length === 3 && l.bpm[0] < l.bpm[2], l.id);
 }
 if (process.argv[2] === '-v') console.table(rows);
 console.log(`${phrases} phrases, ${G.LESSONS.length} lessons OK`);

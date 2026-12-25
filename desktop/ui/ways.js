@@ -5,6 +5,7 @@
    stop: everything quiet; chain/amount: what the knob's effects work on. */
 const WAYS = {
   easy: {name: '简单玩法', about: '一个键一段音乐'},
+  teach: {name: '跟我打', about: '哪个亮就按哪个'},
   pads: {name: '鼓机', about: '八个鼓垫随便打'},
   tracks: {name: '五轨', about: '录一段自己循环'},
 };
@@ -67,5 +68,82 @@ const WAYS = {
     },
   });
   setInterval(() => { if (B.on && B.layer !== 'easy' && live()) E.on.forEach((c, i) => { if (c && c.until && now() > c.until + .03) drop(i); }); }, 200);
+}
+/* ---------- 跟我打: first at your own pace, then along with a beat ---------- */
+{
+  /* phase: wait (the next key stays lit until it is pressed), ready (got it, start the beat),
+     play (in time), again (that round did not work out), done. */
+  const T = {n: 0, phase: 'wait', at: 0, round: 0, level: 0, wrong: -1, note: '', good: 0, notes: [], timer: 0, tick: 0};
+  WAYS.teach.state = T;   const lesson = () => GROOVES.LESSONS[T.n], kit = () => SOUNDS.KITS.find(k => k.id === lesson().kit), steps = () => GROOVES.lessonSteps(lesson()), now = () => B.engine.ctx.currentTime;
+  const WORD = i => lesson().kit === 'keys' ? ['la', 'do', 're', 'mi', 'la', 'do', 're', 'mi'][i] : ({kick: '动', snare: '打', hat: '次', shaker: '次', clap: '啪', hey: '嘿', bass: '嗡', scratch: '唰'})[kit().pads[i].snd.split('_')[0]] || '';
+  const word = i => kit().pads[i].snd.endsWith('_open') || kit().pads[i].snd === 'hat_open' ? '呲' : WORD(i);
+  const sound = (i, side, level = 1, at = 0) => B.engine.hit((side ? 'guide' : 'pad') + i, kit().pads[i], at, level, side);
+  const first = () => steps().findIndex(k => k >= 0), later = k => { const s = steps(); do k = (k + 1) % s.length; while (s[k] < 0); return k; };
+  function open(n) { halt(); Object.assign(T, {n, phase: 'wait', at: 0, round: 0, level: 0, wrong: -1, note: ''}); T.at = first(); draw(); }
+  function halt() { clearInterval(T.timer); T.timer = 0; if (T.phase === 'play') { T.phase = 'ready'; T.note = ''; } if (B.engine) B.engine.hush(); }
+  function draw() { if (B.on && B.layer === 'teach' && !B.pick) { renderGrid(); if (B.tab === 'pads') renderBeatsRight(); } }
+  function start() {
+    stopEverything(); T.phase = 'play'; const one = 30 / lesson().bpm[T.level], from = now() + .15 + one * 8, s = steps(), rounds = 32 / s.length; T.from = from; T.one = one; T.note = ''; T.good = 0;
+    T.notes = []; for (let k = 0; k < 32; k++) if (s[k % s.length] >= 0) T.notes.push({key: s[k % s.length], step: k, at: from + k * one, hit: null}); T.next = 0; T.tick = -4; draw();
+    T.timer = setInterval(() => {
+      while (T.tick < 16 && from + T.tick * 2 * one < now() + .15) { const at = from + T.tick * 2 * one; if (at > now()) B.engine.tick(at, T.tick % 4 === 0); T.tick++; }
+      while (T.next < T.notes.length && T.notes[T.next].at < now() + .15) { const m = T.notes[T.next++]; if (m.at > now()) sound(m.key, true, T.level ? .16 : .3, m.at); }
+      if (now() > from + 32 * one + .1) finish(); else follow();
+    }, 25);
+  }
+  function finish() {
+    clearInterval(T.timer); T.timer = 0; const hit = T.notes.filter(m => m.hit !== null), share = hit.length / T.notes.length, lean = hit.reduce((a, m) => a + m.hit, 0) / (hit.length || 1); T.good = Math.round(share * 100);
+    const say = Math.abs(lean) < .035 ? '' : lean < 0 ? '，整体抢了一点点' : '，整体慢了一点点';
+    if (share < .7) { T.phase = 'again'; T.note = `打中 ${T.good}%${say}。同样的速度再来一遍就好。`; }
+    else {
+      B.setup.learned[lesson().id] = Math.max(B.setup.learned[lesson().id] || 0, T.level + 2); saveBeats();
+      if (T.level < 2) { T.level++; T.phase = 'ready'; T.note = `打中 ${T.good}%${say}。加快一点。`; } else { T.phase = 'done'; T.note = `打中 ${T.good}%。这条你会了！`; }
+    }
+    draw();
+  }
+  // How far the song has come, and which key is due.
+  const step = () => (now() - T.from) / T.one, due = () => { const t = now(); return T.notes.find(m => m.hit === null && m.at > t - Math.min(.16, T.one * .45)); };
+  function press(i) {
+    const el = $(`#beatPads [data-pad="${i}"]`); sound(i, false); splash(i);
+    if (T.phase === 'play') {
+      const t = now() - outDelay() / 1000, near = T.notes.filter(m => m.hit === null && Math.abs(m.at - t) < Math.min(.17, T.one * .6)).sort((a, b) => Math.abs(a.at - t) - Math.abs(b.at - t)), m = near.find(x => x.key === i);
+      if (m) { m.hit = t - m.at; T.note = Math.abs(m.hit) < .055 ? '准！' : m.hit < 0 ? '早了一点' : '晚了一点'; if (el) el.dataset.judge = Math.abs(m.hit) < .055 ? 'good' : 'near'; } else if (near.length) T.note = `该按键 ${near[0].key + 1}`; else T.note = '再等一下';
+      setTimeout(() => { if (el) delete el.dataset.judge; }, 180); follow(); return;
+    }
+    if (T.phase !== 'wait') return; const want = steps()[T.at];
+    if (i !== want) { T.wrong = i; T.note = `这是「${soundName(kit().pads[i].snd)}」。按亮着的 <b>键 ${want + 1}</b>。`; draw(); return; }
+    T.wrong = -1; T.note = ''; const to = later(T.at); if (to <= T.at) { T.round++; if (T.round >= 2) { T.phase = 'ready'; T.level = 0; T.at = first(); B.setup.learned[lesson().id] = Math.max(1, B.setup.learned[lesson().id] || 0); saveBeats(); draw(); return; } T.note = '对了，再来一遍。'; } T.at = to; draw();
+  }
+  function follow() { // cheap enough for every 25 ms: only what changed
+    if (B.layer !== 'teach' || B.pick || T.phase !== 'play') return; const d = due(), s = step(), at = ((Math.floor(s) % steps().length) + steps().length) % steps().length, soon = d && d.at - now() < T.one * 1.05;
+    $$('#beatPads .bp').forEach((el, i) => { const st = soon && d.key === i ? 'due' : ''; if (el.dataset.state !== st) el.dataset.state = st; });
+    $$('#lessonStrip i').forEach((el, k) => el.classList.toggle('on', s >= 0 && k === at));
+    const n = $('#lessonNote'), text = s < 0 ? `先听 ${Math.min(4, Math.ceil(-s / 2))} 下…` : T.note || '跟上！'; if (n && n.textContent !== text) n.textContent = text;
+  }
+  function next() { // what the big button and the knob do
+    if (T.phase === 'play') { halt(); draw(); } else if (T.phase === 'ready' || T.phase === 'again') start(); else if (T.phase === 'done') open((T.n + 1) % GROOVES.LESSONS.length); else toast(`先按亮着的键 ${steps()[T.at] + 1}`);
+  }
+  function keep() { const l = lesson(), i = toTrack(bar => GROOVES.renderLesson(l, bar), steps().length / 8, l.bpm[2], true); if (i < 0) return; B.setup.way = 'tracks'; saveBeats(); setLayer('tracks'); toast(`放进轨道 ${i + 1} 了，在循环。按下一个键往上叠`); }
+  const SPEED = ['慢', '中', '原速'];
+  Object.assign(WAYS.teach, {
+    tabs: ['pads'], title: () => lesson().name, busy: () => T.phase === 'play',
+    cells: () => kit().pads.map((p, i) => ({name: soundName(p.snd), say: steps().includes(i) ? word(i) : '', state: T.phase === 'wait' && steps()[T.at] === i ? 'due' : T.wrong === i ? 'wrong' : steps().includes(i) ? '' : 'idle'})),
+    box(el) { el.innerHTML = `<div id="lessonStrip">${steps().map((k, n) => `<i class="${k < 0 ? 'rest' : ''} ${T.phase === 'wait' && n === T.at ? 'on' : ''}"><b>${k < 0 ? '·' : k + 1}</b><small>${k < 0 ? '' : word(k)}</small></i>`).join('')}</div>`; el.onclick = null; },
+    how: () => T.phase === 'wait' ? '<b>哪个键亮就按哪个。</b>不按就一直等你，慢慢来。转旋钮换一课。' : '<b>按一下旋钮</b>开始，再按一下停。屏幕上键亮的那一刻按下去。',
+    right() {
+      const l = lesson(), big = {wait: '', ready: `跟着音乐打 · ${SPEED[T.level]}`, play: '停下来', again: '再来一遍', done: '下一课'}[T.phase];
+      const line = T.phase === 'wait' ? T.note || (T.round ? '对了，再来一遍。' : `从 <b>键 ${steps()[T.at] + 1}</b> 开始。`) : T.phase === 'ready' ? T.note || '顺序记住了！现在跟着节拍打，有很轻的示范声带着你。' : T.note;
+      fill('#playR', `<div class="cat">第 ${T.n + 1} 课 · ${l.about}</div><div class="fxtag" style="text-align:left;font-size:46px;font-family:var(--hand)">${l.name}</div>
+        <div id="lessonNote" class="lessonnote">${line}</div>
+        <div class="row" style="margin:12px 0 18px">${big ? `<button class="btn ${T.phase === 'play' ? '' : 'acid'}" id="lessonGo">${big}</button>` : ''}${T.phase === 'wait' ? '<button class="btn sm" id="lessonHear">先听一遍</button><button class="btn sm" id="lessonSkip">直接跟音乐</button>' : '<button class="btn sm" id="lessonSlow">慢慢再认一遍</button>'}<button class="btn sm" id="lessonKeep">变成循环</button></div>
+        <div class="lessons">${GROOVES.LESSONS.map((x, n) => `<button class="${n === T.n ? 'on' : ''}" data-lesson="${n}"><b>${n + 1}</b><span>${x.name}<small>${x.about}</small></span><em>${[1, 2, 3, 4].map(k => `<i class="${(B.setup.learned[x.id] || 0) >= k ? 'on' : ''}"></i>`).join('')}</em></button>`).join('')}</div>`);
+      $('#playR').onclick = e => { const b = e.target.closest('[data-lesson]'), id = e.target.id; if (b) open(+b.dataset.lesson); else if (id === 'lessonGo') next(); else if (id === 'lessonSkip') { T.phase = 'ready'; T.note = ''; start(); } else if (id === 'lessonSlow') open(T.n); else if (id === 'lessonKeep') keep(); else if (id === 'lessonHear') hear(); };
+    },
+    down: press, press: next,
+    turn(dir, held) { if (held === undefined && T.phase !== 'play') { const t = performance.now(); if (t - (T.turned || 0) > 160) { T.turned = t; open((T.n + Math.sign(dir) + GROOVES.LESSONS.length) % GROOVES.LESSONS.length); } } return true; },
+    leave: halt, stop() { halt(); draw(); },
+  });
+  function hear() { halt(); const one = 30 / lesson().bpm[1], at = now() + .1; steps().forEach((k, n) => { if (k >= 0) { sound(k, true, .8, at + n * one); setTimeout(() => { if (B.layer === 'teach' && T.phase !== 'play') { light(k, true); setTimeout(() => light(k, false), 120); } }, (.1 + n * one) * 1000); } }); }
+  T.at = first();
 }
 if (typeof module !== 'undefined') module.exports = WAYS;

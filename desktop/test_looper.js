@@ -28,6 +28,12 @@ const first = (r, hits = [0, 4000, 8000]) => { // one bar starting at 16000
   r.do({do: 'close', i: 0, end: r.t, len: BAR, hits: hits.map(h => 16000 + h)});
 };
 const tests = {
+  'a loop made elsewhere keeps the bars'() {
+    const r = new Rig(); first(r); r.to(16000 + BAR + 500); const b = [new Float32Array(BAR), new Float32Array(BAR)]; b[0][6000] = b[1][6000] = 1;
+    r.do({do: 'load', i: 2, buf: b, anchor: 16000, play: true}); r.to(16000 + 3 * BAR); assert.deepEqual(r.heard(2, 0, 16000 + 3 * BAR), [16000 + BAR + 6000, 16000 + 2 * BAR + 6000]);
+    const e = new Rig(); e.to(1000); e.do({do: 'load', i: 0, buf: b.map(d => d.slice()), anchor: 0, master: {start: 0, len: BAR}, play: false}); assert.equal(e.state(0), 'stop'); assert.equal(e.said.at(-1).master.len, BAR);
+    e.do({do: 'dub', i: 0, at: e.t, nudge: 0, buf: [new Float32Array(BAR), new Float32Array(BAR)]}); assert.equal(e.state(0), 'dub');
+  },
   'an early press records to the end of the bar, then repeats exactly'() {
     const r = new Rig(); first(r); assert.equal(r.state(0), 'rec'); r.hit(16000 + BAR - 200, .5); r.to(16000 + 3 * BAR);
     assert.equal(r.state(0), 'play'); const e = 16000 + BAR;

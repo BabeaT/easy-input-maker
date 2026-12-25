@@ -178,6 +178,12 @@ class BeatEngine {
   loop(c) { this.n.looper.port.postMessage(c, c.buf ? c.buf.map(b => b.buffer) : []); }
   tick(at, strong) { const x = this.ctx, o = x.createOscillator(), g = x.createGain(); o.frequency.value = strong ? 1900 : 1300; g.gain.setValueAtTime(strong ? .7 : .4, at); g.gain.exponentialRampToValueAtTime(.001, at + .045); o.connect(g).connect(this.n.click); o.start(at); o.stop(at + .05); }
 
+  /* Samples at any rate, brought to exactly `frames` of ours. Smooth curve through four points. */
+  fit([l, r], frames) {
+    if (l.length === frames) return [l, r]; const n = l.length, step = n / frames;
+    return [l, r].map(d => { const o = new Float32Array(frames); for (let k = 0; k < frames; k++) { const p = k * step, i = Math.floor(p), t = p - i, a = d[(i + n - 1) % n], b = d[i % n], c = d[(i + 1) % n], e = d[(i + 2) % n]; o[k] = b + t * .5 * (c - a + t * (2 * a - 5 * b + 4 * c - e + t * (3 * (b - c) + e - a))); } return o; });
+  }
+
   // Covers -4..4 (the input is a quarter), so that loud sums bend instead of being cut off.
   curve(fn) { const c = new Float32Array(8193); for (let i = 0; i < c.length; i++) c[i] = fn(i / 1024 - 4); return c; }
 
@@ -207,6 +213,7 @@ class BeatEngine {
   }
   retune(v, tune) { const r = 2 ** (tune / 12); this.smooth(v.src.playbackRate, r, .005); this.smooth(v.by.gain, r, .005); }
   end(v, when = 0, tau = .02) { const at = Math.max(when, this.ctx.currentTime); v.gain.gain.setTargetAtTime(0, at, tau); try { v.src.stop(at + tau * 6); } catch (e) { /* already over */ } }
+  hush() { for (const v of this.voices) if (v.side) this.end(v, 0, .01); }
   /* Everything quiet now, tails and scheduled clicks included. What was recorded stays. */
   silence() {
     const x = this.ctx, n = this.n; this.loop({do: 'stop'}); for (const v of this.voices) this.end(v, 0, .005);

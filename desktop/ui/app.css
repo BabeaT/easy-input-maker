@@ -417,6 +417,14 @@ body.play #playTabs{display:flex}
 #beatPads.pick .bp[data-state=pick]{background:linear-gradient(#4A3A44,#2C2329);outline:2px solid var(--pink)}#beatPads.pick .bp:not([data-state=pick]){opacity:.25}
 #beatPads .bp[data-state=next],#beatPads .bp[data-state=leave]{background:linear-gradient(#57661B,#343D12);animation:soon .5s infinite}@keyframes soon{50%{filter:brightness(1.7)}}
 .stylebox{margin-bottom:14px}.stylebox .kit{padding:6px 4px 5px;border-color:#5A5650}.stylebox .kits{grid-template-columns:repeat(6,1fr)}.stylebox .kit.on{border-color:var(--acid)}
+/* lessons */
+#lessonStrip{display:flex;gap:5px;margin-bottom:14px}#lessonStrip i{flex:1;font-style:normal;text-align:center;background:#2A2825;border-radius:4px;padding:6px 0 5px;color:#EDE7DA}#lessonStrip b{display:block;font:400 20px/1 var(--display)}#lessonStrip small{font:12px/1.2 var(--hand);color:#BDB6A8;display:block;min-height:14px}
+#lessonStrip i.rest{opacity:.35}#lessonStrip i.on{background:var(--acid);color:#111}#lessonStrip i.on small{color:#111}
+#beatPads .bp[data-state=due]{background:var(--acid);color:#111;box-shadow:0 6px 0 #0B0B0A,0 0 34px rgba(216,255,62,.55)}#beatPads .bp[data-state=due] :is(.n,.k,em){color:#111}#beatPads .bp[data-state=wrong]{background:#6B1F18}#beatPads .bp[data-state=idle]{opacity:.35}
+#beatPads .bp[data-judge=good]{outline:4px solid #fff}#beatPads .bp[data-judge=near]{outline:4px solid var(--yellow)}#playL[data-layer=teach] .bp em{font:18px/1 var(--hand)}
+.lessonnote{font:21px/1.5 var(--hand);min-height:64px;margin-top:8px}.lessonnote b{background:var(--acid);padding:0 6px}
+.lessons{display:grid;grid-template-columns:1fr 1fr;gap:6px}.lessons button{display:grid;grid-template-columns:22px 1fr auto;gap:6px;align-items:center;text-align:left;background:#fff;border:2px solid transparent;border-radius:4px;padding:5px 8px;font:16px/1.2 var(--hand)}.lessons button.on{border-color:#111;background:var(--acid)}.lessons b{font:400 18px var(--display)}.lessons small{display:block;font:11px/1.3 var(--ui);color:var(--ink-2)}
+.lessons em{display:flex;gap:3px}.lessons em i{width:8px;height:8px;border-radius:50%;border:1.5px solid #111}.lessons em i.on{background:#111}
 /* five loops */
 #loopStrip{display:grid;grid-template-columns:repeat(5,1fr) 58px;gap:7px;margin-bottom:14px;align-items:stretch}
 #loopStrip .mini{border-color:#D6CFC1}#loopStrip .mini button{border-color:#D6CFC1;color:#D6CFC1}#loopStrip .mini button.on{background:var(--acid);color:#111}
