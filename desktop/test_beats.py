@@ -67,6 +67,54 @@ class StoreTests(unittest.TestCase):
             self.assertNotIn(key["hotkey"], ("F13", "F14", "F15"))  # is_voice_trigger in keymap.cpp
 
 
+class SongTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.home = Path(self.dir.name)
+        self.file = self.home / "一首歌.mp3"
+        self.file.write_bytes(bytes(range(256)) * 20000)  # two pieces
+        self.songs = beats.Songs(self.home / "Beats")
+
+    def test_added_once_and_kept(self):
+        (self.home / "x.txt").write_text("no")
+        fine, bad = self.songs.add([self.file, self.file, self.home / "x.txt", self.home / "gone.mp3"])
+        self.assertEqual((len(set(fine)), bad), (1, 2))
+        self.songs.learn(fine[0], dict(bpm=124, first=.5, sure=.8, ms=1000, cues=[0, 1, 2, 3, 4], path="/etc/passwd"))
+        song = beats.Songs(self.home / "Beats").list()[0]
+        self.assertEqual((song["name"], song["bpm"], song["cues"], song["here"]), ("一首歌", 124, [0, 1, 2, 3], True))
+        self.assertEqual(self.songs.items[fine[0]]["path"], str(self.file))
+
+    def test_read_in_pieces(self):
+        key = self.songs.add([self.file])[0][0]
+        parts = [self.songs.read(key, k) for k in (0, 1)]
+        self.assertEqual([p["last"] for p in parts], [False, True])
+        self.assertEqual(b"".join(base64.b64decode(p["data"]) for p in parts), self.file.read_bytes())
+
+    def test_removing_keeps_the_file(self):
+        key = self.songs.add([self.file])[0][0]
+        self.songs.remove(key)
+        self.assertTrue(self.file.exists())
+        self.assertEqual(self.songs.list(), [])
+        with self.assertRaises(beats.BeatsError):
+            self.songs.read(key, 0)
+
+    def test_a_moved_file_says_so(self):
+        key = self.songs.add([self.file])[0][0]
+        self.file.unlink()
+        self.assertFalse(self.songs.list()[0]["here"])
+        with self.assertRaisesRegex(beats.BeatsError, "移走"):
+            self.songs.read(key, 0)
+
+    def test_bad_facts_are_refused(self):
+        key = self.songs.add([self.file])[0][0]
+        self.songs.learn(key, dict(bpm=9999))
+        self.assertEqual(self.songs.list()[0]["bpm"], 300)
+        for bad in (dict(bpm="x"), dict(cues=[[]])):
+            with self.assertRaises((ValueError, TypeError)):
+                self.songs.learn(key, bad)
+
+
 class WavTests(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()

@@ -108,20 +108,23 @@ class FxChain {
 }
 
 class BeatEngine {
-  constructor(ctx) { this.ctx = ctx; this.voices = new Set(); this.buffers = new Map(); this.halls = {}; this.racks = {}; this.bpm = 92; this.onloop = () => {}; this.onwav = () => {}; }
+  constructor(ctx) { this.ctx = ctx; this.voices = new Set(); this.buffers = new Map(); this.halls = {}; this.racks = {}; this.bpm = 92; this.onloop = () => {}; this.onwav = () => {}; this.ondeck = () => {}; }
 
   async build() {
     const x = this.ctx, g = v => { const n = x.createGain(); n.gain.value = v; return n; };
     const glue = `registerProcessor('looper', class extends AudioWorkletProcessor {
       constructor() { super(); this.core = new LoopCore(sampleRate, m => this.port.postMessage(m)); this.port.onmessage = e => this.core.command(e.data); }
       process(inputs, outs) { this.core.process(currentFrame, inputs[0], inputs[1], outs, outs[0][0].length); return true; } });
+    registerProcessor('deck', class extends AudioWorkletProcessor {
+      constructor() { super(); this.decks = [0, 1].map(d => new DeckCore(sampleRate, m => this.port.postMessage({...m, d}))); this.port.onmessage = e => this.decks[e.data.d].command(e.data); }
+      process(inputs, outs) { this.decks.forEach((d, i) => d.process(currentFrame, outs[i], outs[i][0].length)); return true; } });
     registerProcessor('tap', class extends AudioWorkletProcessor {
       constructor() { super(); this.tap = new MixTap(m => this.port.postMessage(m, [m.wav.buffer])); this.port.onmessage = e => this.tap.command(e.data); }
       process(inputs, outs) { this.tap.process(currentFrame, inputs[0], outs[0][0].length); return true; } });
     registerProcessor('gate', class extends AudioWorkletProcessor {
       constructor() { super(); this.gate = new Gate(sampleRate); this.port.onmessage = e => { this.gate.on = e.data; }; }
       process(inputs, outs) { this.gate.process(inputs[0][0], outs[0][0]); return true; } });`;
-    const url = URL.createObjectURL(new Blob([WORKLET, LoopCore.toString(), MixTap.toString(), Gate.toString(), glue].map(s => s + '\n'), {type: 'text/javascript'}));
+    const url = URL.createObjectURL(new Blob([WORKLET, LoopCore.toString(), MixTap.toString(), Gate.toString(), DeckCore.toString(), glue].map(s => s + '\n'), {type: 'text/javascript'}));
     await x.audioWorklet.addModule(url); URL.revokeObjectURL(url);
     const n = this.n = {}; n.mix = g(1); n.vol = g(.85); n.clip = x.createWaveShaper(); n.clip.curve = this.curve(v => Math.abs(v) < .7 ? v : Math.sign(v) * (.7 + .28 * Math.tanh((Math.abs(v) - .7) / .28)));
     n.quarter = g(.25); n.live = g(1); n.mix.connect(n.live).connect(n.vol).connect(n.quarter).connect(n.clip).connect(x.destination); n.click = g(.5); n.click.connect(x.destination); n.side = g(1); n.side.connect(n.mix);
@@ -169,6 +172,14 @@ class BeatEngine {
     const r = this.racks[name]; if (r) return r; const level = this.ctx.createGain(); level.connect(this.n.mix);
     const c = this.racks[name] = new FxChain(this, level); c.level = level; c.setBpm(this.bpm); for (const id in this.pads.opt) c.option(id, this.pads.opt[id]); return c;
   }
+  /* Two songs: each with its low end and its fader, both through one rack. */
+  decks() {
+    if (this.pair) return this.pair; const x = this.ctx, node = new AudioWorkletNode(x, 'deck', {numberOfInputs: 0, numberOfOutputs: 2, outputChannelCount: [2, 2]}), bus = this.rack('deck').n.bus;
+    const pair = this.pair = [0, 1].map(d => { const f = () => { const n = x.createBiquadFilter(); n.type = 'highpass'; n.frequency.value = 10; n.Q.value = .7; return n; }, a = f(), b = f(), shelf = x.createBiquadFilter(), fader = x.createGain(); shelf.type = 'lowshelf'; shelf.frequency.value = 200; node.connect(a, d).connect(b).connect(shelf).connect(fader).connect(bus); return {cut: [a, b], shelf, fader}; });
+    pair.node = node; node.port.onmessage = e => this.ondeck(e.data); return pair;
+  }
+  deck(d, c) { this.decks().node.port.postMessage({...c, d}, c.pcm ? c.pcm.map(p => p.buffer) : []); }
+  bass(d, out) { for (const n of this.decks()[d].cut) this.smooth(n.frequency, out ? 260 : 10, out ? .02 : .006); }
   chains() { return [this.pads, ...Object.values(this.racks), ...this.tracks.map(t => t.fx).filter(Boolean)]; }
   setBpm(bpm) { this.bpm = bpm; this.chains().forEach(c => c.setBpm(bpm)); }
   option(id, opt) { this.chains().forEach(c => c.option(id, opt)); }

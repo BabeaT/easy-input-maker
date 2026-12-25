@@ -48,7 +48,7 @@ jobs:
           python -m unittest test_segmenter test_marks test_machine test_padmap test_flows
           test_history test_services test_studio_extra test_ble_link test_sound_kit test_beats
       - run: for f in ui/*.js; do node --check "$f" || exit 1; done
-      - run: node test_sounds.js && node test_grooves.js && node test_looper.js
+      - run: node test_sounds.js && node test_grooves.js && node test_looper.js && node test_deck.js
 
   desktop-windows:
     runs-on: windows-latest

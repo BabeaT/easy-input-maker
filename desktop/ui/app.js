@@ -688,6 +688,7 @@ function onEvent(kind, json) {
   else if (kind === 'meeting') { S.meeting = p; renderTop(); if (current === 'live') renderLive(); if (p.error) toast(p.error, true); }
   else if (kind === 'pad') onPadEvent(p);
   else if (kind === 'play') onPlayEvent(p);
+  else if (kind === 'songs') WAYS.deck.arrived(p);
   else if (kind === 'sound') { SND.state = p; if (current === 'pads' && !SND.cut) renderPads(); }
   else if (kind === 'sound_progress') { if (SND.state) SND.state.job = p; const n = $('#sndNote'); if (n) n.textContent = soundNote(p); }
   else if (kind === 'meeting_level') { const l = $('#lv'); if (l) l.style.width = Math.round(Math.min(1, p.v * 1.6) * 100) + '%'; }

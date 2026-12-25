@@ -96,6 +96,84 @@ class WavOut:
             return None
 
 
+class Songs:
+    """The user's own songs: where they are and what is known about them. The
+    files stay where they are; removing a song only forgets it."""
+    KINDS = (".mp3", ".wav", ".flac", ".ogg", ".opus")
+    MOST, MAX_BYTES, PART = 500, 300_000_000, 3_000_000
+
+    def __init__(self, folder):
+        self.path = Path(folder) / "songs.json"
+        self.lock = threading.Lock()
+        self.items = {k: v for k, v in _load(self.path).items()
+                      if isinstance(v, dict) and k.isalnum() and isinstance(v.get("path"), str)}
+
+    def _save(self):
+        _replace(self.path, json.dumps(self.items, ensure_ascii=False).encode("utf-8"))
+
+    def list(self):
+        with self.lock:
+            return [dict(v.get("facts") or {}, id=k, name=Path(v["path"]).stem[:120], here=os.path.isfile(v["path"]))
+                    for k, v in self.items.items()]
+
+    def add(self, paths):
+        """Returns (songs added or already there, files that are no songs)."""
+        fine, bad = [], 0
+        with self.lock:
+            known = {os.path.normcase(v["path"]): k for k, v in self.items.items()}
+            for raw in paths:
+                path = os.path.abspath(str(raw))
+                key = known.get(os.path.normcase(path))
+                if not key:
+                    if not path.lower().endswith(self.KINDS) or not os.path.isfile(path) or len(self.items) >= self.MOST:
+                        bad += 1
+                        continue
+                    key = known[os.path.normcase(path)] = secrets.token_hex(6)
+                    self.items[key] = {"path": path}
+                fine.append(key)
+            self._save()
+        return fine, bad
+
+    def _known(self, key):
+        if key not in self.items:
+            raise BeatsError("歌单里没有这首了")
+        return self.items[key]
+
+    def read(self, key, part):
+        """One piece of the file as base64, and whether it was the last."""
+        path = self._known(key)["path"]
+        try:
+            size = os.path.getsize(path)
+            if size > self.MAX_BYTES:
+                raise BeatsError("这首太大了，超过 300 MB")
+            with open(path, "rb") as f:
+                f.seek(max(0, int(part)) * self.PART)
+                data = f.read(self.PART)
+                return dict(data=base64.b64encode(data).decode("ascii"), last=f.tell() >= size)
+        except OSError:
+            raise BeatsError("这首读不出来，文件可能移走了") from None
+
+    def learn(self, key, facts):
+        """Tempo, first beat and marks. Nothing else is taken from the page."""
+        def number(v, low, high):
+            return min(high, max(low, float(v)))
+        with self.lock:
+            song, clean = self._known(key), {}
+            for name, low, high in (("bpm", 30, 300), ("first", 0, 60), ("sure", 0, 1), ("ms", 0, 10_000_000)):
+                if facts.get(name) is not None:
+                    clean[name] = number(facts[name], low, high)
+            if facts.get("cues"):
+                clean["cues"] = [number(v, 0, 10_000) for v in facts["cues"][:4]]
+            song["facts"] = {**(song.get("facts") or {}), **clean}
+            self._save()
+
+    def remove(self, key):
+        with self.lock:
+            self._known(key)
+            del self.items[key]
+            self._save()
+
+
 class Store:
     def __init__(self, folder):
         self.folder = Path(folder)

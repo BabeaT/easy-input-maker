@@ -6,6 +6,7 @@
 const WAYS = {
   easy: {name: '简单玩法', about: '一个键一段音乐'},
   teach: {name: '跟我打', about: '哪个亮就按哪个'},
+  deck: {name: '打碟', about: '放自己的歌加花样'},
   pads: {name: '鼓机', about: '八个鼓垫随便打'},
   tracks: {name: '五轨', about: '录一段自己循环'},
 };
@@ -42,7 +43,7 @@ const WAYS = {
   function restyle(id) {
     if (B.setup.style === id) return; const on = E.on.map((c, i) => c && !c.until ? i : -1).filter(i => i >= 0); B.setup.style = id; saveBeats();
     if (on.length) {
-      const own = loopEmpty() && !WAYS.easy.led(), bar = own ? 240 / bpm() : E.bar; on.forEach(i => phrase(i, bar)); const at = edge(), old = E.on.slice();
+      const own = loopEmpty() && !WAYS.deck.busy(), bar = own ? 240 / bpm() : E.bar; on.forEach(i => phrase(i, bar)); const at = edge(), old = E.on.slice();
       on.forEach(i => leave(i, at)); setTimeout(() => old.forEach(c => { if (c) try { c.src.stop(); } catch (e) { /* over */ } }), (at - now()) * 1000 + 60);
       if (own) { E.start = at; E.bar = bar; B.setup.bpm = bpm(); B.engine.setBpm(B.setup.bpm); } E.on = Array(8).fill(null); on.forEach(i => enter(i, at));
     }
@@ -51,7 +52,7 @@ const WAYS = {
   const state = i => { const c = E.on[i], t = B.engine ? now() : 0; return !c ? '' : c.until ? 'leave' : c.at > t ? 'next' : 'play'; };
   const SAY = {'': '按一下加进来', next: '下一小节进', leave: '下一小节停', play: '在放'};
   Object.assign(WAYS.easy, {
-    amount: {}, chain: () => B.engine.rack('easy'), tabs: ['pads', 'fx'], busy: live, grid: () => ({start: E.start, bar: E.bar}), led: () => false,
+    amount: {}, chain: () => B.engine.rack('easy'), tabs: ['pads', 'fx'], busy: live, grid: () => ({start: E.start, bar: E.bar}),
     title: () => SOUNDS.KITS.find(k => k.id === B.setup.style).cn,
     cells: () => GROOVES.PARTS.map((name, i) => ({name, state: state(i), say: SAY[state(i)]})),
     how: () => '<b>一个键是一段音乐。</b>按一下加进来，再按一下拿掉，它会自己对上拍子。按住任意键一秒，全部停止。',

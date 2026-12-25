@@ -33,7 +33,7 @@ if "--model-dir" in sys.argv:
 from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal, Slot  # noqa: E402
 from PySide6.QtGui import QAction, QActionGroup, QColor, QFontDatabase, QIcon, QPainter, QPixmap  # noqa: E402
 from PySide6.QtNetwork import QLocalServer, QLocalSocket  # noqa: E402
-from PySide6.QtWidgets import QApplication, QMainWindow, QMenu, QSystemTrayIcon  # noqa: E402
+from PySide6.QtWidgets import QApplication, QFileDialog, QMainWindow, QMenu, QSystemTrayIcon  # noqa: E402
 
 import apps  # noqa: E402
 import beats  # noqa: E402
@@ -43,7 +43,7 @@ import voice_core as core  # noqa: E402
 from capsule import Capsule  # noqa: E402
 from machine import VOICE_ACTIONS, DictationMachine  # noqa: E402
 
-VERSION = "2.7.0"
+VERSION = "2.8.0"
 FREE_WEB_MS = 60_000  # the closed book gives its web engine memory back after this
 APP_KEY = "BabeaT-Studio-2"
 FONTS = HERE / "ui" / "fonts"
@@ -273,7 +273,28 @@ class StudioApp:
             self.window.setWindowIcon(QIcon(str(BRAND_ICON)))
             self.window.resize(1320, 880)
             self.window.setMinimumSize(1100, 760)
-            view = QWebEngineView(self.window)
+            class Page(QWebEngineView):
+                """Songs dropped on the window: the page itself would not learn where they are."""
+                def songs(inner, event):  # noqa: N805
+                    if not self.studio.play["on"]:
+                        return []
+                    return [u.toLocalFile() for u in event.mimeData().urls() if u.isLocalFile()]
+
+                def dragEnterEvent(inner, event):  # noqa: N805
+                    if inner.songs(event):
+                        event.acceptProposedAction()
+
+                def dragMoveEvent(inner, event):  # noqa: N805
+                    if inner.songs(event):
+                        event.acceptProposedAction()
+
+                def dropEvent(inner, event):  # noqa: N805
+                    paths = inner.songs(event)
+                    if paths:
+                        event.acceptProposedAction()
+                        self.add_songs(paths)
+
+            view = Page(self.window)
             view.settings().setAttribute(QWebEngineSettings.PlaybackRequiresUserGesture, False)
             view.page().permissionRequested.connect(self.on_permission)
             channel = QWebChannel(view.page())  # dies with the page; the bridge stays
@@ -315,6 +336,19 @@ class StudioApp:
             request.grant()
         else:
             request.deny()
+
+    def add_songs(self, paths):
+        """Looking at many files may take a moment."""
+        def run():
+            fine, bad = self.studio.songs.add(paths)
+            self.pump.core.emit("songs", json.dumps(dict(songs=self.studio.songs.list(), added=fine, bad=bad), ensure_ascii=False))
+        threading.Thread(target=run, daemon=True).start()
+
+    def pick_songs(self):
+        kinds = " ".join("*" + k for k in beats.Songs.KINDS)
+        paths, _ = QFileDialog.getOpenFileNames(self.window, "选歌，可以一次选很多首", "", f"歌曲 ({kinds})")
+        if paths:
+            self.add_songs(paths)
 
     def set_play(self, on):
         """Writing the keyboard takes a moment, so never on the UI thread."""
@@ -399,6 +433,9 @@ class StudioApp:
 
     # ---------- core events ----------
     def on_core(self, kind, payload_json):
+        if kind == "pick_songs":
+            self.pick_songs()
+            return
         p = json.loads(payload_json)
         c = self.capsule
         if kind == "preview":
@@ -616,6 +653,19 @@ class StudioApp:
         if method == "beatRemove":
             s.beats.remove(args[0])
             return s.beats.samples
+        if method == "songs":
+            return s.songs.list()
+        if method == "songsPick":  # the dialog belongs to the window's thread
+            self.pump.core.emit("pick_songs", "{}")
+            return True
+        if method == "songRead":
+            return s.songs.read(args[0], args[1])
+        if method == "songLearn":
+            s.songs.learn(args[0], args[1])
+            return True
+        if method == "songRemove":
+            s.songs.remove(args[0])
+            return s.songs.list()
         if method == "openData":
             os.startfile(str(core.DATA))
             return True
