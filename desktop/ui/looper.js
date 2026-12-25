@@ -23,6 +23,7 @@ class LoopCore {
     else if (c.do === 'drop') { if (t.state === 'rec') this.tracks[c.i] = this.fresh(); else if (t.state === 'dub') { t.layer = t.mic = null; t.until = 0; t.state = 'play'; } }
     else if (c.do === 'close') this.close(t, c);
     else if (c.do === 'load') this.load(c);
+    else if (c.do === 'dump') { this.job = {i: c.i, at: 0}; return; }
     else if (c.do === 'dub' && t.base && !t.gone) {
       if (t.layer && t.layerOn) { this.flush(t); t.merge = t.layer; t.merged = 0; }
       t.layer = c.buf; t.layerOn = true; t.layerGain = 1; t.nudge = c.nudge || 0; t.tail = 0; t.state = 'dub'; t.until = c.len ? c.at + c.len : 0; t.mic = c.mic === undefined ? null : {from: c.at, to: c.at + c.len, shift: c.mic, layer: true};
@@ -49,7 +50,7 @@ class LoopCore {
     for (let f = Math.max(t.from, this.now - size, 0); f < this.now; f++) this.write(t, f, this.past[0][f % size], this.past[1][f % size]);
   }
   /* A loop made elsewhere. master: only when it sets the length for the others. */
-  load({i, buf, anchor, master, play}) { if (master) this.master = master; const t = this.tracks[i] = this.fresh(); t.base = buf; t.len = buf[0].length; t.anchor = anchor; t.state = play ? 'play' : 'stop'; }
+  load({i, buf, anchor, master, play}) { if (master) { this.master = master; this.tracks = this.tracks.map(() => this.fresh()); } const t = this.tracks[i] = this.fresh(); t.base = buf; t.len = buf[0].length; t.anchor = anchor; t.state = play ? 'play' : 'stop'; }
   write(t, frame, l, r) { const k = frame - t.nudge - t.anchor + this.LEAD; if (frame >= t.from && k >= 0 && k < t.base[0].length) { t.base[0][k] += l; t.base[1][k] += r; } }
 
   /* hits: when the pads were struck, to tell an early first beat and a ringing
@@ -100,8 +101,16 @@ class LoopCore {
     t.merged = to; if (to >= t.len) t.merge = null;
   }
 
+  /* A track on its way to the disk, a piece per call so that nothing is late:
+     16 bit at a quarter of the level, which leaves room for loud sums. */
+  piece() {
+    const {i, at} = this.job, t = this.tracks[i]; if (!t.base || t.gone || t.state === 'rec') { this.job = null; this.post({dump: i, pcm: new Int16Array(0), last: true}); return; }
+    const n = Math.min(8192, t.len - at), pcm = new Int16Array(n * 2), g = t.layer && t.layerOn; for (const c of [0, 1]) { const b = t.base[c], m = t.merge && t.merge[c], l = g && t.layer[c]; for (let k = 0; k < n; k++) { const x = at + k, v = (b[x] + (m && x >= t.merged ? m[x] : 0) + (l ? l[x] : 0)) * 8192; pcm[k * 2 + c] = v > 32767 ? 32767 : v < -32768 ? -32768 : Math.round(v); } }
+    this.job.at += n; const last = this.job.at >= t.len; if (last) this.job = null; this.post({dump: i, pcm, last});
+  }
+
   process(frame, input, mic, outs, n) {
-    this.now = frame; const mL = mic && mic[0], mR = mic && (mic[1] || mic[0]), inL = input && input[0], inR = input && (input[1] || input[0]), size = this.past[0].length; let changed = false;
+    if (this.job) this.piece(); this.now = frame; const mL = mic && mic[0], mR = mic && (mic[1] || mic[0]), inL = input && input[0], inR = input && (input[1] || input[0]), size = this.past[0].length; let changed = false;
     for (let q = 0; q < 5; q++) {
       const t = this.tracks[q], out = outs && outs[q]; if (!t.base) continue;
       if (t.state === 'dub' && t.until && frame + n >= t.until) { t.state = 'play'; t.until = 0; this.openTail(t, 'layer'); changed = true; }

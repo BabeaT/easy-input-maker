@@ -219,6 +219,7 @@ class Studio:
         self.kit_cancel = threading.Event()
         self.beats = beats.Store(Path(data_dir or core.DATA) / "Beats")
         self.songs = beats.Songs(Path(data_dir or core.DATA) / "Beats")
+        self.sessions = beats.Sessions(Path(data_dir or core.DATA) / "Beats")
         self.beat_out = None            # the WAV being recorded in play mode
         # keys: "off", "pads" (knob needs newer firmware), "all"; note: why the keyboard did not switch
         self.play = dict(on=False, keys="off", note="")

@@ -8,6 +8,7 @@ import base64
 import json
 import os
 import secrets
+import shutil
 import struct
 import threading
 from datetime import datetime
@@ -172,6 +173,80 @@ class Songs:
             self._known(key)
             del self.items[key]
             self._save()
+
+
+class Sessions:
+    """Five tracks as they were: raw 16-bit stereo and a small description. One
+    is built beside the others and only appears when it is complete."""
+    MOST, PART = 50, 3_000_000
+    MAX_BYTES = 4 * 48000 * 60 * 5
+
+    def __init__(self, folder):
+        self.folder = Path(folder) / "Sessions"
+        self.lock = threading.Lock()
+        self.fresh = {}
+        for left in self.folder.glob("*.part"):  # a save that was cut short
+            shutil.rmtree(left, ignore_errors=True)
+
+    def _home(self, key):
+        path = self.folder / str(key)
+        if not str(key).isalnum() or not path.is_dir():
+            raise BeatsError("这一局不在了")
+        return path
+
+    def list(self):
+        found = []
+        for path in self.folder.glob("*/meta.json"):
+            meta = _load(path)
+            if meta and path.parent.name.isalnum():
+                found.append(dict(id=path.parent.name, name=str(meta.get("name", ""))[:40], bpm=meta.get("bpm"),
+                                  tracks=len(meta.get("tracks") or []), at=path.stat().st_mtime))
+        return sorted(found, key=lambda s: -s["at"])
+
+    def start(self):
+        if len(self.list()) >= self.MOST:
+            raise BeatsError(f"最多存 {self.MOST} 局，先删几局")
+        key = secrets.token_hex(6)
+        (self.folder / f"{key}.part").mkdir(parents=True)
+        with self.lock:
+            self.fresh[key] = 0
+        return key
+
+    def put(self, key, track, pcm):
+        with self.lock:
+            if key not in self.fresh or track not in range(5):
+                raise BeatsError("这一局已经存完了")
+            try:
+                raw = base64.b64decode(pcm, validate=True)
+            except (ValueError, TypeError):
+                raise BeatsError("声音数据不完整") from None
+            self.fresh[key] += len(raw)
+            if len(raw) % 4 or self.fresh[key] > self.MAX_BYTES:
+                raise BeatsError("这一局太长，存不下")
+            with (self.folder / f"{key}.part" / f"{track}.pcm").open("ab") as out:
+                out.write(raw)
+
+    def finish(self, key, meta):
+        data = json.dumps(meta, ensure_ascii=False).encode("utf-8")
+        with self.lock:
+            if key not in self.fresh or not isinstance(meta, dict) or len(data) > 20_000:
+                raise BeatsError("这一局没存上")
+            del self.fresh[key]
+            _replace(self.folder / f"{key}.part" / "meta.json", data)
+            os.replace(self.folder / f"{key}.part", self.folder / key)
+
+    def meta(self, key):
+        return _load(self._home(key) / "meta.json")
+
+    def read(self, key, track, part):
+        path = self._home(key) / f"{int(track)}.pcm"
+        with path.open("rb") as f:
+            f.seek(max(0, int(part)) * self.PART)
+            data = f.read(self.PART)
+            return dict(data=base64.b64encode(data).decode("ascii"), last=f.tell() >= path.stat().st_size)
+
+    def remove(self, key):
+        shutil.rmtree(self._home(key))
 
 
 class Store:

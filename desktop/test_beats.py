@@ -115,6 +115,42 @@ class SongTests(unittest.TestCase):
                 self.songs.learn(key, bad)
 
 
+class SessionTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.store = beats.Sessions(self.dir.name)
+
+    def test_saved_read_and_removed(self):
+        key, one = self.store.start(), base64.b64encode(b"\1\0\2\0" * 1000000).decode()
+        self.store.put(key, 2, one)
+        self.assertEqual(self.store.list(), [])  # not before it is complete
+        self.store.finish(key, dict(name="一局", bpm=92, tracks=[dict(i=2)]))
+        again = beats.Sessions(self.dir.name)
+        self.assertEqual([(s["name"], s["tracks"]) for s in again.list()], [("一局", 1)])
+        parts = [again.read(key, 2, k) for k in (0, 1)]
+        self.assertEqual([p["last"] for p in parts], [False, True])
+        self.assertEqual(sum(len(base64.b64decode(p["data"])) for p in parts), 4000000)
+        with self.assertRaises(beats.BeatsError):
+            again.put(key, 2, one)
+        again.remove(key)
+        self.assertEqual(again.list(), [])
+
+    def test_a_save_cut_short_leaves_nothing(self):
+        self.store.put(self.store.start(), 0, base64.b64encode(b"\0" * 400).decode())
+        again = beats.Sessions(self.dir.name)
+        self.assertEqual((again.list(), list(again.folder.iterdir())), ([], []))
+
+    def test_bad_input(self):
+        key = self.store.start()
+        for track, data in ((7, ""), (0, "***"), (0, base64.b64encode(b"123").decode())):
+            with self.assertRaises(beats.BeatsError):
+                self.store.put(key, track, data)
+        for bad in ("../x", "", "nope"):
+            with self.assertRaises(beats.BeatsError):
+                self.store.remove(bad)
+
+
 class WavTests(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()

@@ -70,6 +70,17 @@
     if (n > 8) return; const bpm = 60000 * 7 / (D.taps[7] - D.taps[0]) / d.st.step * (d.rate / rate()); D.busy = '按你点的重新算…'; draw();
     study(d.small, d.rate / 4, {bpm}).then(r => { D.busy = ''; D.taps = []; fine({bpm: r.bpm, first: r.first, sure: 1, cues: d.song.cues}, `对好了，每分钟 ${r.bpm.toFixed(1)} 拍`); }, () => { D.busy = ''; draw(); });
   }
+  /* A stretch of the song becomes a loop: the loop that runs, or the bars being heard. */
+  function grab() {
+    const d = it(); if (!d || !d.st) return; const bar = 4 * beat(d), s = d.st.loop, from = s ? s.from / d.rate : Math.max(0, d.song.first + Math.floor((where(d) - d.song.first) / bar) * bar), to = s ? s.to / d.rate : from + Math.max(1, D.bars) * bar; if (to > d.seconds) return toast('后面不够长了，往前一点再抓', true);
+    D.took = pcm => {
+      let parts = pcm.map(p => Float32Array.from(p, v => v / 32768 * .8)), bars = Math.round((to - from) / bar * 2) / 2; if (bars < 1) { bars = 1; parts = parts.map(p => { const o = new Float32Array(p.length * 2); o.set(p); o.set(p, p.length); return o; }); }
+      const turn = Math.round(phase(from, d, bar) * bar * d.rate), n = parts[0].length; if (turn > d.rate * .01 && turn < bar * d.rate * .99) parts = parts.map(p => { const o = new Float32Array(n); for (let i = 0; i < n; i++) o[(i + turn) % n] = p[i]; return o; }); // keep its place in the bar
+      const f = Math.round(d.rate * .003); for (const p of parts) for (let i = 0; i < f; i++) { p[(turn + i) % n] *= i / f; p[(turn + n - 1 - i) % n] *= i / f; }
+      const i = toTrack(() => parts, bars, Math.max(50, Math.min(200, d.song.bpm * (d.tempo || 1))), false); if (i >= 0) toast(`抓进轨道 ${i + 1} 了。去五轨按键 ${i + 1} 播放`);
+    };
+    send({do: 'grab', from: from * d.rate, to: to * d.rate});
+  }
   const fx = (id, v) => W.chain().set(id, v === null ? W.amount[id] || 0 : v);
 
   /* ---------- the eight keys ---------- */
@@ -106,7 +117,7 @@
       <div class="songs">${(D.songs || []).map(x => `<div class="song ${s && s.id === x.id ? 'on' : ''} ${x.here === false ? 'gone' : ''}"><button data-song="${x.id}" title="${esc(x.name)}">${esc(x.name)}</button><em>${x.here === false ? '文件不见了' : x.bpm ? `${x.bpm.toFixed(0)} 拍 · ${clockText(x.ms / 1000)}` : ''}</em><button class="act" data-forget="${x.id}" title="从歌单里拿掉，不删文件">×</button></div>`).join('') || '<p class="empty">还没有歌。MP3、WAV、FLAC、OGG 都行。</p>'}</div>
       ${d ? `<div class="padname" style="margin:8px 0 2px;font-size:21px">${esc(s.name)}</div>
       <div class="padopts" style="grid-template-columns:64px 1fr"><label>位置</label><span>${seg('cue', CUES.map((c, i) => [i, c]), D.cue)} <button class="act" id="dkMark">改到现在这里</button></span>
-        <label>循环</label>${seg('bars', [[.5, '半小节'], [1, '1'], [2, '2'], [4, '4 小节']], D.bars)}
+        <label>循环</label><span>${seg('bars', [[.5, '半小节'], [1, '1'], [2, '2'], [4, '4 小节']], D.bars)} <button class="act" id="dkGrab">抓进五轨</button></span>
         <label>变速</label><span><input type="range" id="dkSpeed" min="-12" max="12" step=".5" value="${((d.tempo || D.speed) - 1) * 100}"> <em id="dkSpeedV"></em></span>
         <label>拍子</label><span><em>${s.bpm.toFixed(1)} 拍/分${s.sure < .35 ? ' · 不太确定' : ''}</em> <button class="act" id="dkTap">跟着点</button><button class="act" id="dkOne">这里是第一拍</button><button class="act" id="dkHalf">÷2</button><button class="act" id="dkTwice">×2</button></span>
         <label>旋钮</label><span><span class="row" id="fxChips">${rack().map((f, i) => `<button class="fxc" data-i="${i}">${FX[f.id].tag}</button>`).join('')}</span><em id="fxSay" style="font:13px var(--ui);min-height:0"></em></span>
@@ -117,7 +128,7 @@
       if (v.song) { const go = () => { D.d[D.lead].tempo = 0; play(); }; load(v.song, D.lead, go); } else if (v.forget) forget(v.forget); else if (v.cue) { D.cue = +v.cue; draw(); if (on(d)) toCue(D.cue); else if (d) { send({do: 'seek', pos: s.cues[D.cue] * d.rate}); } } else if (v.bars) { D.bars = +v.bars; if (d && d.st.loop) loop(D.bars, true); draw(); }
       else if (v.i) { B.cur = +v.i; paintKnob(); } else if (v.fun) B.engine.hit('fun', {snd: v.fun, mode: 'shot', choke: 9, tune: 0, vol: 70}, 0, 1, true);
       else if (id === 'dkAdd') pickFiles(); else if (id === 'dkMark') { const b = beat(d), t = where(d), c = s.cues.slice(); c[D.cue] = Math.max(0, s.first + Math.round((t - s.first) / b) * b); fine({cues: c}, `「${CUES[D.cue]}」改到 ${clockText(c[D.cue])}`); }
-      else if (id === 'dkTap') tap(); else if (id === 'dkOne') { const bar = 4 * beat(d); fine({first: ((where(d) - outDelay() / 1000) % bar + bar) % bar}, '记住了，小节从这里数'); } else if (id === 'dkHalf' || id === 'dkTwice') { const b = s.bpm * (id === 'dkHalf' ? .5 : 2); if (b >= 45 && b <= 240) fine({bpm: b}); }
+      else if (id === 'dkTap') tap(); else if (id === 'dkGrab') grab(); else if (id === 'dkOne') { const bar = 4 * beat(d); fine({first: ((where(d) - outDelay() / 1000) % bar + bar) % bar}, '记住了，小节从这里数'); } else if (id === 'dkHalf' || id === 'dkTwice') { const b = s.bpm * (id === 'dkHalf' ? .5 : 2); if (b >= 45 && b <= 240) fine({bpm: b}); }
     };
     const sp = $('#dkSpeed'); if (sp) { sp.oninput = () => { if (!alone()) { sp.value = (d.tempo - 1) * 100; return toast('有别的声音在放，歌跟着它们的速度', true); } D.speed = d.tempo = 1 + sp.value / 100; send({do: 'tempo', to: d.tempo}); B.setup.bpm = Math.max(50, Math.min(200, s.bpm * d.tempo)); B.engine.setBpm(B.setup.bpm); tempo(); }; sp.onchange = () => sp.blur(); sp.ondblclick = () => { sp.value = 0; sp.oninput(); }; } paintKnob();
   }
@@ -126,8 +137,8 @@
   Object.assign(W, {
     state: D, amount: {}, chain: () => B.engine.rack('deck'), tabs: ['pads', 'fx'], title: () => '打碟', arrived, load, where,
     busy: () => D.d.some(on), stop() { D.d.forEach((d, i) => { if (on(d)) send({do: 'stop'}, i); }); },
-    grid() { const d = on(it()) ? it() : D.d.find(on), bar = 4 * beat(d) / d.st.step * (d.rate / rate()); return {start: now() - phase(where(d), d, 4 * beat(d)) * bar, bar}; },
-    heard(m) { const d = D.d[m.d]; if (!d) return; const was = d.st; d.st = m; if (!was || was.on !== m.on || !!was.loop !== !!m.loop) this.paint(); },
+    grid() { const d = on(it()) ? it() : D.d.find(on), s = d.st, bar = 4 * beat(d) / s.step * (d.rate / rate()); return {start: Math.max(s.frame, s.at) / rate() - phase(s.pos / d.rate, d, 4 * beat(d)) * bar, bar}; },
+    heard(m) { if (m.grab) { if (D.took) D.took(m.grab); D.took = null; return; } const d = D.d[m.d]; if (!d) return; const was = d.st; d.st = m; if (!was || was.on !== m.on || !!was.loop !== !!m.loop) this.paint(); },
     cells: () => KEYS.map(k => ({name: k.name(), say: k.say(), state: k.lit && k.lit() ? 'play' : ''})),
     how: () => '<b>键 1 放歌，其他键加花样。</b>红线是现在，点下面那条整首歌的图能跳过去。搓碟也可以只点一下。',
     box(el) { if (!el.querySelector('#deckView')) { el.innerHTML = '<canvas id="deckView"></canvas>'; el.onclick = e => { const c = $('#deckView'), d = it(); if (!d || e.target !== c) return; const r = c.getBoundingClientRect(); if ((e.clientY - r.top) / r.height < .68) return; const span = beat(d), t = (e.clientX - r.left) / r.width * d.seconds, was = where(d); let off = on(d) ? phase(was, d, span) : 0; send({do: 'loop', to: 0}); send({do: 'seek', pos: Math.max(0, d.song.first + (Math.floor((t - d.song.first) / span) + off) * span) * d.rate}); }; } if (!D.draw) picture(); list(); },

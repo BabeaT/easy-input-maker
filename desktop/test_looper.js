@@ -1,7 +1,7 @@
 'use strict';
 /* node test_looper.js: the loop recorder, sample by sample. */
 const assert = require('assert'), {LoopCore, MixTap, Gate, chirp, findDelay, firstLoop} = require('./ui/looper.js');
-const RATE = 1000 * 8, N = 128, near = (a, b, why) => assert(Math.abs(a - b) < 1e-4, `${why}: ${a} != ${b}`);
+const RATE = 1000 * 8, N = 128, near = (a, b, why, e = 1e-4) => assert(Math.abs(a - b) < e, `${why}: ${a} != ${b}`);
 const buf = (s = 60) => [new Float32Array(RATE * s + 800), new Float32Array(RATE * s + 800)];
 
 /* A page and its clock: hits are single-sample clicks, results are read back per frame. */
@@ -28,6 +28,12 @@ const first = (r, hits = [0, 4000, 8000]) => { // one bar starting at 16000
   r.do({do: 'close', i: 0, end: r.t, len: BAR, hits: hits.map(h => 16000 + h)});
 };
 const tests = {
+  'a track is handed over as it sounds, layer included'() {
+    const r = new Rig(); first(r); r.to(16000 + BAR + 1000); const l = [new Float32Array(BAR), new Float32Array(BAR)]; r.do({do: 'dub', i: 0, at: r.t, nudge: 0, buf: l}); const at = r.t + 2000; r.hit(at, 2.5); r.to(at + 200); r.do({do: 'play', i: 0}); r.to(r.t + 200);
+    const read = () => { r.said = []; r.do({do: 'dump', i: 0}); r.to(r.t + N * 40); const p = r.said.filter(m => m.dump === 0); assert(p.at(-1).last); const a = p.flatMap(m => [...m.pcm]); assert.equal(a.length, BAR * 2); return a; };
+    const p = (at - 16000) % BAR, a = read(); near(a[p * 2] / 8192, 2.5, 'the new hit', .01); near(a[8000 * 2] / 8192, 1, 'the old one', .01); r.do({do: 'undo', i: 0}); assert.equal(read()[p * 2], 0);
+    r.said = []; r.do({do: 'dump', i: 3}); r.to(r.t + N); assert.deepEqual([r.said[0].dump, r.said[0].pcm.length, r.said[0].last], [3, 0, true]);
+  },
   'a loop made elsewhere keeps the bars'() {
     const r = new Rig(); first(r); r.to(16000 + BAR + 500); const b = [new Float32Array(BAR), new Float32Array(BAR)]; b[0][6000] = b[1][6000] = 1;
     r.do({do: 'load', i: 2, buf: b, anchor: 16000, play: true}); r.to(16000 + 3 * BAR); assert.deepEqual(r.heard(2, 0, 16000 + 3 * BAR), [16000 + BAR + 6000, 16000 + 2 * BAR + 6000]);

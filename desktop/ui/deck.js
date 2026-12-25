@@ -19,6 +19,7 @@ class DeckCore {
     else if (c.do === 'brake') { this.spinTo = 0; this.spinBy = 1 / (c.over * this.rate); }
     else if (c.do === 'hold') { if (c.on && this.on && !this.hand) this.hand = {slip: this.pos, to: this.pos, v: this.step * this.spin, baby: 0}; else if (!c.on && this.hand && !this.hand.baby) this.letGo(); }
     else if (c.do === 'push') { if (this.hand) this.hand.to = Math.max(0, Math.min(this.size - 2, this.hand.to + c.by)); }
+    else if (c.do === 'grab') { const a = Math.max(0, Math.round(c.from)), b = Math.min(this.size, Math.round(c.to)); this.post({grab: this.pcm.map(p => p.slice(a, b))}); return; }
     else if (c.do === 'baby') { if (this.on) { if (!this.hand) this.hand = {slip: this.pos, to: this.pos, v: 0, baby: 0}; this.hand.baby = this.hand.all = Math.round(c.over * this.rate); this.hand.turns = c.turns; } }
     this.report();
   }
@@ -34,7 +35,7 @@ class DeckCore {
   process(frame, out, n) {
     this.now = frame; if (!this.pcm) return; const [L, R] = this.pcm, FADE = 1 / (this.rate * .005); let changed = false;
     for (let k = 0; k < n; k++) {
-      const run = this.on && frame + k >= this.at; this.gain += this.gain < (run ? 1 : 0) ? Math.min(FADE, 1 - this.gain) : run ? 0 : -Math.min(FADE, this.gain);
+      const run = this.on && frame + k >= this.at; this.gain += this.gain < (run ? 1 : 0) ? Math.min(FADE, 1 - this.gain) : run ? 0 : -Math.min(FADE, this.gain); if (!run && this.gain <= 0 && !this.quiet) changed = true; this.quiet = !run && this.gain <= 0; // the place where it came to rest
       if (this.glide) { this.step += this.glide.by; if ((this.glide.to - this.step) * this.glide.by <= 0) { this.step = this.glide.to; this.glide = null; changed = true; } }
       if (this.gain <= 0) { if (!run) continue; }
       let v = this.step * this.spin;

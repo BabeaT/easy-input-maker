@@ -31,6 +31,7 @@ const tests = {
     r.do({do: 'push', by: 800}); r.to(9216); near(r.core.pos, still + 800, 'moved by the knob', 60); r.do({do: 'push', by: -800}); r.to(12288); r.do({do: 'hold', on: false}); r.to(13312); near(r.core.pos, 13312, 'back where it would be', 3);
     r.do({do: 'baby', over: .5, turns: 2}); r.to(r.t + 5120); near(r.core.pos, r.t, 'the same after a scratch of its own', 3); assert.equal(r.core.hand, null);
   },
+  'a piece of it can be taken'() { const r = new Rig(); r.do({do: 'grab', from: 1000, to: 1500}); const g = r.said.at(-1).grab; assert.deepEqual([g.length, g[0].length, g[0][0], g[1][499]], [2, 500, 1000, 1499]); },
   'the end is reported'() { const r = new Rig(ramp(5000)); r.do({do: 'play', at: 0}); r.to(6144); assert.equal(r.core.on, false); assert(r.said.at(-1).ended); r.do({do: 'play'}); r.to(8192); assert(r.core.on && r.core.pos < 3000); },
   'tempo changes slowly when asked'() { const r = new Rig(); r.do({do: 'play', at: 0}); r.do({do: 'tempo', to: 1.1, over: 1}); r.to(RATE * 1.5); near(r.core.step, 1.1, 'arrived', 1e-6); near(r.core.pos, RATE * 1.05 + (r.t - RATE) * 1.1, 'on the way', 3); },
   'finds the beat of songs it does not know'() {

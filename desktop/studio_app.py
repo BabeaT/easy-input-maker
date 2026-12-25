@@ -43,7 +43,7 @@ import voice_core as core  # noqa: E402
 from capsule import Capsule  # noqa: E402
 from machine import VOICE_ACTIONS, DictationMachine  # noqa: E402
 
-VERSION = "2.8.0"
+VERSION = "2.9.0"
 FREE_WEB_MS = 60_000  # the closed book gives its web engine memory back after this
 APP_KEY = "BabeaT-Studio-2"
 FONTS = HERE / "ui" / "fonts"
@@ -653,6 +653,23 @@ class StudioApp:
         if method == "beatRemove":
             s.beats.remove(args[0])
             return s.beats.samples
+        if method == "sessions":
+            return s.sessions.list()
+        if method == "sessionStart":
+            return s.sessions.start()
+        if method == "sessionPut":
+            s.sessions.put(args[0], int(args[1]), args[2])
+            return True
+        if method == "sessionFinish":
+            s.sessions.finish(args[0], args[1])
+            return s.sessions.list()
+        if method == "sessionMeta":
+            return s.sessions.meta(args[0])
+        if method == "sessionRead":
+            return s.sessions.read(args[0], args[1], args[2])
+        if method == "sessionRemove":
+            s.sessions.remove(args[0])
+            return s.sessions.list()
         if method == "songs":
             return s.songs.list()
         if method == "songsPick":  # the dialog belongs to the window's thread

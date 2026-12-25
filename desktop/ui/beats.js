@@ -181,7 +181,7 @@ const L = {tracks: Array.from({length: 5}, (_, i) => ({i, state: 'empty', gone: 
 const TAKE_MAX = 57;
 const loopEmpty = () => L.tracks.every(t => t.state === 'empty');
 const clock = () => B.engine.ctx.currentTime;
-function onLoopState(m) { m.tracks.forEach((s, i) => Object.assign(L.tracks[i], s)); L.master = m.master; const r = L.rec; if (r && r.auto && r.sent && clock() > r.end - .1 && L.tracks[r.i].state === 'play') sungTake(); paintLoops(); }
+function onLoopState(m) { if (m.dump !== undefined) { if (L.dump) L.dump(m); return; } m.tracks.forEach((s, i) => Object.assign(L.tracks[i], s)); L.master = m.master; const r = L.rec; if (r && r.auto && r.sent && clock() > r.end - .1 && L.tracks[r.i].state === 'play') sungTake(); paintLoops(); }
 const buffers = frames => [new Float32Array(frames), new Float32Array(frames)];
 
 function setLayer(layer) { const was = B.layer; if (was !== layer && WAYS[was].leave) WAYS[was].leave(); B.pick = false; B.layer = layer; if (layer !== was) B.back = was; renderGrid(); if (B.tab === 'pads' || WAYS[layer].tabs) renderBeatsRight(); }
@@ -312,7 +312,7 @@ function trackSay(t) {
 }
 function trackAt(t) { if (!t.len || t.state === 'empty' || t.state === 'stop') return 0; const f = clock() * B.engine.ctx.sampleRate - t.anchor; return ((f % t.len) + t.len) % t.len / t.len; }
 function paintLoops() {
-  if (!B.on || !B.engine) return;
+  if (!B.on || !B.engine) return; const bpm = $('#beatBpm'), n = String(Math.round(B.setup.bpm)); if (bpm && bpm.value !== n && document.activeElement !== bpm) bpm.value = n; // songs and phrases set it too
   for (const t of L.tracks) for (const el of $$(`[data-track="${t.i}"]`)) {
     const live = L.rec && L.rec.i === t.i; el.dataset.state = live ? 'rec' : t.state; const say = el.querySelector('em'), text = trackSay(t); if (say && say.textContent !== text) say.textContent = text;
     const v = el.querySelector('.tn'); if (v) v.textContent = t.vol === 100 ? '' : t.vol; el.style.setProperty('--p', trackAt(t).toFixed(3));
@@ -396,6 +396,38 @@ function onWav(m) {
   const parts = o.parts; o.parts = []; let text = ''; for (const p of parts) { const b = new Uint8Array(p.buffer); for (let i = 0; i < b.length; i += 8190) text += String.fromCharCode.apply(null, b.subarray(i, i + 8190)); }
   o.queue = o.queue.then(() => api('beatOutAdd', o.id, btoa(text), m.last)); if (!m.last) { o.queue.catch(() => {}); return; }
   L.out = null; o.queue.then(r => toast('存好了：文档 / BabeaT / ' + r.name), x => toast(x.message || '没存上', true)); paintLoops();
+}
+
+/* ---------- a session: five tracks kept on the disk ---------- */
+const base64 = b => { let t = ''; for (let i = 0; i < b.length; i += 8190) t += String.fromCharCode.apply(null, b.subarray(i, i + 8190)); return btoa(t); };
+async function saveSession() {
+  if (L.saving) return; if (L.rec) return toast('先把这一轨录完', true); const list = L.tracks.filter(t => t.state !== 'empty'); if (!list.length) return toast('还没有录轨道，没什么可存的', true);
+  L.saving = true; paintLoops(); const rate = B.engine.ctx.sampleRate, facts = list.map(t => ({i: t.i, rounds: Math.round(t.len / L.master.len), vol: t.vol, amount: {...t.amount}, play: t.state === 'play' || t.state === 'dub'})), bars = L.master.len, bpm = B.setup.bpm;
+  try {
+    const id = await api('sessionStart');
+    for (const t of list) {
+      const parts = []; let size = 0; await new Promise((ok, no) => { const late = setTimeout(() => no(new Error('声音没取出来，再试一次')), 15000); L.dump = m => { if (m.dump !== t.i) return; parts.push(m.pcm); size += m.pcm.length; if (m.last) { clearTimeout(late); ok(); } }; B.engine.loop({do: 'dump', i: t.i}); });
+      if (!size) throw new Error('有一轨刚被清空了，再存一次'); const all = new Int16Array(size); let at = 0; for (const p of parts) { all.set(p, at); at += p.length; }
+      const raw = new Uint8Array(all.buffer); for (let k = 0; k < raw.length; k += 1200000) await api('sessionPut', id, t.i, base64(raw.subarray(k, k + 1200000)));
+    }
+    const d = new Date(), two = n => String(n).padStart(2, '0'); L.kept = await api('sessionFinish', id, {name: `${d.getMonth() + 1} 月 ${d.getDate()} 日 ${two(d.getHours())}:${two(d.getMinutes())}`, rate, master: bars, bpm, tracks: facts}); toast('这一局存好了');
+  } catch (e) { toast(e.message || '没存上', true); }
+  L.dump = null; L.saving = false; if (B.on && B.tab === 'loop') renderBeatsRight();
+}
+async function openSession(id) {
+  if (L.saving) return; stopEverything(); L.saving = true; paintLoops();
+  try {
+    const m = await api('sessionMeta', id), e = B.engine, rate = e.ctx.sampleRate, M = Math.round(m.master / m.rate * rate), ready = [];
+    for (const t of m.tracks) {
+      const parts = []; let size = 0; for (let k = 0; ; k++) { const r = await api('sessionRead', id, t.i, k), s = atob(r.data), b = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) b[i] = s.charCodeAt(i); parts.push(b); size += b.length; if (r.last) break; }
+      const all = new Uint8Array(size); let at = 0; for (const b of parts) { all.set(b, at); at += b.length; } const pcm = new Int16Array(all.buffer), n = pcm.length / 2, l = new Float32Array(n), r = new Float32Array(n); for (let i = 0; i < n; i++) { l[i] = pcm[i * 2] / 8192; r[i] = pcm[i * 2 + 1] / 8192; }
+      ready.push([t, e.fit([l, r], M * t.rounds)]);
+    }
+    if (!B.on) throw new Error('换了模式，没打开'); B.setup.bpm = Math.max(50, Math.min(200, m.bpm)); e.setBpm(B.setup.bpm); const start = e.frame(clock() + .1);
+    ready.forEach(([t, buf], k) => { readyTrack(t.i); e.loop({do: 'load', i: t.i, buf, anchor: start, master: k ? undefined : {start, len: M}, play: false}); const x = L.tracks[t.i]; resetTrack(x); setTrackVol(x, t.vol); for (const [f, v] of Object.entries(t.amount || {})) if (FX[f] && rack().some(q => q.id === f) && Number.isFinite(v)) { x.amount[f] = v; e.track(t.i).fx.set(f, v); } });
+    L.last = []; toast('打开了，按键 8 全播');
+  } catch (e) { toast(e.message || '打不开', true); }
+  L.saving = false; if (B.on) { renderGrid(); if (B.tab === 'loop') renderBeatsRight(); const b = $('#beatBpm'); if (b) b.value = Math.round(B.setup.bpm); }
 }
 
 /* ---------- pages ---------- */
@@ -520,11 +552,15 @@ function renderMixer() {
     <div class="row" style="margin-top:12px"><button class="btn sm" id="mxUndo">撤销 / 恢复</button><button class="btn sm" id="mxAll">全停 / 全播</button><button class="btn sm" id="mxWipe">全部清空</button></div>
     <div class="cat" style="margin-top:18px">叠上去听着总是慢半拍？往前挪一点</div><input type="range" id="mxNudge" min="0" max="120" step="5" value="${s.nudge}"> <em id="mxNudgeV">${s.nudge ? s.nudge + ' 毫秒' : '不挪'}</em>
     <div class="cat" style="margin-top:18px">存成 WAV</div><div class="row"><button class="btn sm acid" id="outLive">录现场</button><button class="btn sm" id="outRound">只存一圈</button></div>
-    <p class="tip" style="text-align:left;margin:6px 0 0">「录现场」把你听到的都录下来，节拍器除外。「只存一圈」首尾能接上，适合当背景音乐。轨道不会自动保存，关窗口就没了。</p>`);
+    <p class="tip" style="text-align:left;margin:6px 0 0">「录现场」把你听到的都录下来，节拍器除外。「只存一圈」首尾能接上，适合当背景音乐。</p>
+    <div class="cat" style="margin-top:14px">这一局 · 关掉窗口轨道就没了，想留着先保存</div><div class="row"><button class="btn sm acid" id="sessSave">${L.saving ? '正在存取…' : '保存这一局'}</button></div>
+    <div class="songs" style="max-height:112px">${(L.kept || []).map(k => `<div class="song"><button data-open="${esc(k.id)}">${esc(k.name)}</button><em>${k.tracks} 轨 · ${Math.round(k.bpm)} 拍</em><button class="act" data-lose="${esc(k.id)}" title="从电脑里删掉">×</button></div>`).join('')}</div>`);
+  if (!L.kept) { L.kept = []; api('sessions').then(k => { L.kept = k; if (B.on && B.tab === 'loop') renderBeatsRight(); }, () => {}); }
   $('#playR').onclick = e => {
     const d = e.target.dataset;
     if (d.rhythm) { s.rhythm = d.rhythm; saveBeats(); renderMixer(); } else if (d.go) tapTrack(+d.go); else if (d.halt) { if (L.rec) finishTake(); else stopTrack(+d.halt); } else if (d.wipe) clearTracks([+d.wipe]);
-    else ({mxUndo: undoLast, mxAll: toggleAll, mxWipe: () => clearTracks([0, 1, 2, 3, 4]), outLive: () => startOut(false), outRound: () => startOut(true)}[e.target.id] || (() => {}))();
+    else if (d.open) openSession(d.open); else if (d.lose) { if (e.target.dataset.sure) attempt(() => api('sessionRemove', d.lose)).then(k => { if (k) { L.kept = k; renderBeatsRight(); } }); else { e.target.dataset.sure = 1; e.target.textContent = '真删？'; } }
+    else ({sessSave: saveSession, mxUndo: undoLast, mxAll: toggleAll, mxWipe: () => clearTracks([0, 1, 2, 3, 4]), outLive: () => startOut(false), outRound: () => startOut(true)}[e.target.id] || (() => {}))();
   };
   $$('#playR [data-vol]').forEach(r => { r.oninput = () => { setTrackVol(L.tracks[r.dataset.vol], +r.value); paintLoops(); }; r.onchange = () => r.blur(); });
   $('#mxNudge').oninput = e => { s.nudge = +e.target.value; $('#mxNudgeV').textContent = s.nudge ? s.nudge + ' 毫秒' : '不挪'; saveBeats(); }; $('#mxNudge').onchange = e => e.target.blur();
