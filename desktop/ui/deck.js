@@ -9,6 +9,7 @@ class DeckCore {
 
   command(c) {
     if (c.do === 'load') { this.reset(); this.pcm = c.pcm; this.size = c.pcm[0].length; this.base = c.rate / this.rate; this.step = this.base * (c.tempo || 1); }
+    if (c.do === 'unload') { this.reset(); this.pcm = null; this.size = 0; }
     if (!this.pcm) return;
     if (c.do === 'play') { if (c.pos !== undefined) this.jump(c.pos); if (this.pos >= this.size - 1) this.jump(0); this.at = c.at || this.now; this.on = true; this.ended = false; this.spin = c.spin ? 0 : 1; this.spinTo = 1; this.spinBy = c.spin ? 1 / (c.spin * this.rate) : 0; this.hand = null; }
     else if (c.do === 'stop') { this.on = false; this.hand = null; }

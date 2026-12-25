@@ -134,7 +134,7 @@ function setAmount(id, v) { amounts()[id] = v; chain().set(id, v); paintKnob(); 
 function nextFx() {
   if (!B.on) return; if (B.pick) return setLayer(B.back); const held = Object.keys(B.held)[0]; if (held !== undefined) return B.held[held].track ? loopWipe(+held) : clearFx();
   if (L.rec) { B.press = 0; return finishTake(); }
-  const now = performance.now(), n = rack().length;
+  const now = performance.now(), n = rack().length + (WAYS[B.layer].extra && WAYS[B.layer].extra() ? 1 : 0);
   if (now - B.press < 350) { B.press = 0; clearTimeout(B.later); if (!WAYS[B.layer].press) B.cur = (B.cur + n - 1) % n; return openPick(); }
   if (WAYS[B.layer].press) { B.press = now; clearTimeout(B.later); B.later = setTimeout(() => { if (B.on && !B.pick && WAYS[B.layer].press) WAYS[B.layer].press(); }, 340); return; }
   B.press = now; B.cur = (B.cur + 1) % n; paintKnob();
@@ -184,7 +184,7 @@ const clock = () => B.engine.ctx.currentTime;
 function onLoopState(m) { if (m.dump !== undefined) { if (L.dump) L.dump(m); return; } m.tracks.forEach((s, i) => Object.assign(L.tracks[i], s)); L.master = m.master; const r = L.rec; if (r && r.auto && r.sent && clock() > r.end - .1 && L.tracks[r.i].state === 'play') sungTake(); paintLoops(); }
 const buffers = frames => [new Float32Array(frames), new Float32Array(frames)];
 
-function setLayer(layer) { const was = B.layer; if (was !== layer && WAYS[was].leave) WAYS[was].leave(); B.pick = false; B.layer = layer; if (layer !== was) B.back = was; renderGrid(); if (B.tab === 'pads' || WAYS[layer].tabs) renderBeatsRight(); }
+function setLayer(layer) { const was = B.layer; if (was !== layer && WAYS[was].leave) WAYS[was].leave(); B.pick = false; B.layer = layer; B.cur = Math.min(B.cur, rack().length - 1); if (layer !== was) B.back = was; renderGrid(); if (B.tab === 'pads' || WAYS[layer].tabs) renderBeatsRight(); }
 /* Double press: the eight keys choose the way to play for a moment. */
 function openPick() { if (WAYS[B.layer].leave) WAYS[B.layer].leave(); B.pick = true; renderGrid(); }
 function pickWay(i) {
@@ -495,13 +495,13 @@ function renderKnob() {
 }
 function arc(a, b) { const at = v => { const t = v * 135 * Math.PI / 180; return `${(110 + 98 * Math.sin(t)).toFixed(1)} ${(110 - 98 * Math.cos(t)).toFixed(1)}`; }; if (b < a) [a, b] = [b, a]; return `M${at(a)}A98 98 0 ${(b - a) * 135 > 180 ? 1 : 0} 1 ${at(b)}`; }
 function paintKnob() {
-  const f = rack()[B.cur]; if (!f || !$('#fxChips')) return; const m = FX[f.id], v = amounts()[f.id] || 0, pos = m.two ? v : v * 2 - 1;
+  const f = rack()[B.cur]; if (!$('#fxChips')) return; if (!f) { if (WAYS[B.layer].knob) WAYS[B.layer].knob(); return; } const m = FX[f.id], v = amounts()[f.id] || 0, pos = m.two ? v : v * 2 - 1;
   if ($('#bigKnob')) {
   $('#fxTag').innerHTML = `${m.tag}<span>${m.cn}</span>`; $('#fxAbout').textContent = `${B.layer === 'tracks' ? `轨道 ${L.cur + 1}` : B.layer === 'pads' ? '鼓垫' : WAYS[B.layer].name} · ${m.about}`;
   $('#ring').setAttribute('d', arc(m.two ? 0 : -1, pos === (m.two ? 0 : -1) ? pos + .004 : pos)); $('#knobCap').style.transform = `rotate(${pos * 135}deg)`;
   }
   $('#fxSay').textContent = ($('#bigKnob') ? '' : m.cn + ' · ') + (m.say ? m.say(v) : v ? Math.round(v * 100) : '原声');
-  $$('#fxChips [data-i]').forEach((b, i) => { const g = rack()[i]; b.classList.toggle('on', i === B.cur); b.classList.toggle('live', !!amounts()[g.id]); });
+  $$('#fxChips [data-i]').forEach((b, i) => { const g = rack()[i]; b.classList.toggle('on', i === B.cur); b.classList.toggle('live', !!g && !!amounts()[g.id]); });
 }
 
 function pickKit(kit) {

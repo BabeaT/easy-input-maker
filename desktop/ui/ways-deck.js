@@ -3,8 +3,9 @@
    thread (DeckCore); here is what the keys mean, the list and the picture. */
 {
   const CUES = ['开头', '起来', '高潮', '结尾'], BARS = [.5, 1, 2, 4], CUTS = [.2, .4, .6, .9], FUN = [['airhorn', '气笛'], ['hey', '嘿！'], ['crowd', '欢呼'], ['siren', '警笛'], ['rewind', '倒带']];
-  const D = {songs: null, d: [null, null], lead: 0, cue: 2, bars: 1, cut: 1, speed: 1, taps: [], draw: 0, busy: ''};
+  const D = {songs: null, d: [null, null], lead: 0, cue: 2, bars: 1, cut: 1, speed: 1, taps: [], draw: 0, busy: '', x: 0, mix: null, auto: false};
   const W = WAYS.deck, now = () => B.engine.ctx.currentTime, rate = () => B.engine.ctx.sampleRate, it = () => D.d[D.lead], send = (c, d = D.lead) => B.engine.deck(d, c);
+  const NEXT = () => 1 - D.lead, coming = () => D.d[NEXT()];
   const on = d => !!(d && d.st && d.st.on), beat = d => 60 / d.song.bpm;
   /* Seconds into the song at this moment, on from the last word of the audio thread. */
   function where(d) {
@@ -46,14 +47,38 @@
   /* ---------- playing ---------- */
   // Another tempo within reach of this song, counting it double or half where that is closer.
   function reach(d, bar) { const f = 240 / bar / d.song.bpm, fold = 2 ** Math.round(Math.log2(f)), t = f / fold; return Math.abs(Math.log2(t)) < .175 ? t : 0; }
-  function play(d = it(), slot = D.lead, spin = 0) {
+  function play(d = it(), slot = D.lead, spin = 0, lead = null) {
     if (!d) return D.songs && D.songs.length ? load(D.songs[0].id, slot, () => play()) : pickFiles();
-    const g = grid(false, true), tempo = g ? reach(d, g.bar) : 0; d.tempo = tempo || D.speed; let at = 0;
+    const g = lead || grid(false, true), tempo = g ? reach(d, g.bar) : 0; d.tempo = tempo || D.speed; let at = 0;
     if (tempo) { const span = 4 * beat(d), wait = phase(where(d), d, span) * span / tempo; at = g.start + wait; const every = Math.max(g.bar, span / tempo); at += Math.max(0, Math.ceil((now() + .03 - at) / every)) * every; at = B.engine.frame(at); }
-    else { if (g) toast('速度差太多，没法跟正在放的对上，先各放各的'); if (!g) { B.setup.bpm = Math.max(50, Math.min(200, d.song.bpm * d.tempo)); B.engine.setBpm(B.setup.bpm); } }
-    send({do: 'tempo', to: d.tempo}, slot); send({do: 'play', at, spin}, slot);
+    else { if (g && !lead) toast('速度差太多，没法跟正在放的对上，先各放各的'); if (!g) { B.setup.bpm = Math.max(50, Math.min(200, d.song.bpm * d.tempo)); B.engine.setBpm(B.setup.bpm); } }
+    send({do: 'tempo', to: d.tempo}, slot); send({do: 'play', at, spin}, slot); return !!tempo;
   }
-  function toggle() { const d = it(); if (on(d)) send({do: 'stop'}); else play(); }
+  function toggle() { const d = it(); if (on(d)) { calm(); send({do: 'stop'}); } else play(); }
+
+  /* ---------- from one song into the next ---------- */
+  function cross(x) { D.x = Math.max(0, Math.min(1, x)); B.engine.cross(D.lead, D.x); if (D.x >= 1) arrive(); mixText(); }
+  // The next song begins on a bar of this one, unheard; the knob or the clock then brings it up.
+  function enter() {
+    const n = coming(), d = it(); if (!n || !n.st || on(n)) return on(n); if (!on(d)) return false; B.engine.cross(D.lead, D.x); const c = n.song.cues[0]; send({do: 'loop', to: 0}, NEXT()); send({do: 'seek', pos: c * n.rate}, NEXT()); n.st.pos = c * n.rate;
+    D.fits = play(n, NEXT(), 0, W.grid()); if (!D.fits) toast('两首速度差太多，拍子对不上，就直接滑过去'); return true;
+  }
+  function go() { // eight bars by itself, or what is left of this song
+    const n = coming(), d = it(); if (!n) return toast('先点一首当下一首'); if (!on(d)) { D.x = 1; arrive(); play(); return; } if (D.mix) return; if (!enter()) return; const bar = W.grid().bar, left = d.st.loop ? 1e9 : (d.seconds - where(d)) / d.st.step * rate() / d.rate; D.mix = {from: Math.max(now(), D.fits ? now() + bar : now()), all: Math.max(1.5, Math.min(D.fits ? 8 * bar : 4, left - bar - .5)), x: D.x}; draw();
+  }
+  function arrive() {
+    const old = D.lead; D.mix = null; send({do: 'unload'}, old); D.d[old] = null; D.lead = 1 - old; D.x = 0; B.engine.cross(D.lead, 0); B.engine.bass(old, false); B.cur = Math.min(B.cur, rack().length - 1); const d = it();
+    if (on(d) && alone() && Math.abs(d.tempo - D.speed) > .0005) { const over = 8 * 4 * beat(d); send({do: 'tempo', to: D.speed, over}); d.tempo = D.speed; } // back to its own speed, too slowly to notice
+    if (d) { B.setup.bpm = alone() ? Math.max(50, Math.min(200, d.song.bpm * d.tempo)) : B.setup.bpm; B.engine.setBpm(B.setup.bpm); } draw();
+  }
+  function calm() { D.mix = null; if (D.x || on(coming())) { if (coming()) send({do: 'stop'}, NEXT()); D.x = 0; B.engine.cross(D.lead, 0); mixText(); } }
+  function follow() { // the list plays on by itself
+    if (!B.on || !D.auto || D.busy || !on(it())) return; const d = it(), n = coming(); if (!n) { const fine = D.songs.filter(s => s.here !== false), k = fine.findIndex(s => s.id === d.song.id); if (fine.length > 1 && D.failed !== fine[(k + 1) % fine.length].id) { const id = fine[(k + 1) % fine.length].id; D.failed = id; load(id, NEXT()).then(() => { if (coming()) D.failed = ''; }); } return; }
+    if (!d.st.loop && !D.mix && (d.seconds - where(d)) / d.st.step * rate() / d.rate < 10 * W.grid().bar) go();
+  }
+  setInterval(() => { if (!B.on || !B.engine) return; if (D.mix) { const m = D.mix, k = (now() - m.from) / m.all; if (k > 0) cross(m.x + (1 - m.x) * k); } }, 40); setInterval(follow, 700);
+  function mixText() { const s = $('#dkX'); if (s && document.activeElement !== s) s.value = D.x * 100; const b = $('#dkGo'), text = D.mix ? '正在接…' : '接过去'; if (b && b.textContent !== text) b.textContent = text; const k = $('#fxSay'); if (k && B.cur === rack().length) k.textContent = `接歌 · ${Math.round(D.x * 100)}%`; }
+
   const alone = () => loopEmpty() && !WAYS.easy.busy() && !B.demo;
   function toCue(k) {
     const d = it(); if (!d) return play(); const c = d.song.cues[k]; if (!on(d)) { send({do: 'seek', pos: c * d.rate}); d.st.pos = c * d.rate; return play(); }
@@ -100,13 +125,17 @@
     D.draw = 0; const c = $('#deckView'), d = it(); if (!c || !B.on || B.layer !== 'deck') return; D.draw = requestAnimationFrame(() => { D.draw = setTimeout(picture, 25); });
     const r = devicePixelRatio, w = c.clientWidth * r | 0, h = c.clientHeight * r | 0; if (c.width !== w || c.height !== h) { c.width = w; c.height = h; } const g = c.getContext('2d'); g.clearRect(0, 0, w, h); g.fillStyle = '#121110'; g.fillRect(0, 0, w, h);
     if (!d || !d.st) { g.fillStyle = '#8F897E'; g.font = `${15 * r}px sans-serif`; g.fillText(D.busy || '把歌拖进窗口，或者点右边的「加歌」', 14 * r, h / 2 + 5 * r); return; }
-    const t = where(d), top = d.shape.top, low = d.shape.low, H = h * .66, mid = H / 2, span = 4, x0 = w * .3, px = w / (span * 1.4) / 100; // zoomed: about six seconds, the needle at a third
-    const s = d.st.loop; if (s) { g.fillStyle = 'rgba(216,255,62,.16)'; const a = x0 + (s.from / d.rate - t) * 100 * px, b = x0 + (s.to / d.rate - t) * 100 * px; g.fillRect(a, 0, b - a, H); }
-    for (let x = 0; x < w; x += 2 * r) { const i = Math.round(t * 100 + (x - x0) / px); if (i < 0 || i >= top.length) continue; const a = top[i] / 255 * mid * .95, b = low[i] / 255 * mid * .95; g.fillStyle = x < x0 ? '#6E7A33' : '#A9BE4A'; g.fillRect(x, mid - a, 1.6 * r, a * 2); g.fillStyle = x < x0 ? '#9A4A6C' : '#FF7EB6'; g.fillRect(x, mid - b, 1.6 * r, b * 2); }
-    const b = beat(d), k0 = Math.ceil((t - x0 / px / 100 - d.song.first) / b); for (let k = k0; ; k++) { const x = x0 + (d.song.first + k * b - t) * 100 * px; if (x > w) break; if (k < 0) continue; g.fillStyle = k % 4 ? 'rgba(255,255,255,.16)' : 'rgba(255,255,255,.6)'; g.fillRect(x, 0, k % 4 ? r : 2 * r, H); }
-    g.fillStyle = '#FF3B2F'; g.fillRect(x0 - r, 0, 2.5 * r, H);
-    const y = H + 6 * r, hh = h - y, f = top.length / w; for (let x = 0; x < w; x += r) { let m = 0; for (let i = Math.floor(x * f), e = Math.floor((x + r) * f); i < e; i++) m = Math.max(m, top[i]); g.fillStyle = x / w < t / d.seconds ? '#57661B' : '#A9A296'; g.fillRect(x, y + hh * (1 - m / 255), r, hh * m / 255); }
+    const n = coming(), t = where(d), top = d.shape.top, H = h * .68, x0 = w * .3; if (n && n.st) { wave(g, d, 0, H * .55, w, x0, r, 1); wave(g, n, H * .57, H * .43, w, x0, r, d.st.step * n.rate / (n.st.step * d.rate)); } else wave(g, d, 0, H, w, x0, r, 1);
+    const y = H + 5 * r, hh = h - y, f = top.length / w; for (let x = 0; x < w; x += r) { let m = 0; for (let i = Math.floor(x * f), e = Math.floor((x + r) * f); i < e; i++) m = Math.max(m, top[i]); g.fillStyle = x / w < t / d.seconds ? '#57661B' : '#A9A296'; g.fillRect(x, y + hh * (1 - m / 255), r, hh * m / 255); }
     d.song.cues.forEach((q, i) => { const x = q / d.seconds * w; g.fillStyle = i === D.cue ? '#D8FF3E' : '#FFC83D'; g.fillRect(x, y, 2 * r, hh); g.font = `${11 * r}px sans-serif`; g.fillText(i + 1, Math.min(w - 9 * r, x + 4 * r), y + 11 * r); }); g.fillStyle = '#FF3B2F'; g.fillRect(t / d.seconds * w - r, y, 2 * r, hh);
+  }
+  // One song close up: about six seconds, the needle at a third. Beside another song both are drawn at the same speed, so their beats line up.
+  function wave(g, d, y, H, w, x0, r, scale) {
+    const t = where(d), top = d.shape.top, low = d.shape.low, mid = y + H / 2, px = w / 560 * scale;
+    const s = d.st.loop; if (s) { g.fillStyle = 'rgba(216,255,62,.16)'; const a = x0 + (s.from / d.rate - t) * 100 * px, b = x0 + (s.to / d.rate - t) * 100 * px; g.fillRect(a, y, b - a, H); }
+    for (let x = 0; x < w; x += 2 * r) { const i = Math.round(t * 100 + (x - x0) / px); if (i < 0 || i >= top.length) continue; const a = top[i] / 255 * H / 2 * .95, b = low[i] / 255 * H / 2 * .95; g.fillStyle = x < x0 ? '#6E7A33' : '#A9BE4A'; g.fillRect(x, mid - a, 1.6 * r, a * 2); g.fillStyle = x < x0 ? '#9A4A6C' : '#FF7EB6'; g.fillRect(x, mid - b, 1.6 * r, b * 2); }
+    const b = beat(d), k0 = Math.ceil((t - x0 / px / 100 - d.song.first) / b); for (let k = k0; ; k++) { const x = x0 + (d.song.first + k * b - t) * 100 * px; if (x > w) break; if (k < 0) continue; g.fillStyle = k % 4 ? 'rgba(255,255,255,.16)' : 'rgba(255,255,255,.6)'; g.fillRect(x, y, k % 4 ? r : 2 * r, H); }
+    g.fillStyle = '#FF3B2F'; g.fillRect(x0 - r, y, 2.5 * r, H);
   }
   const clockText = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
   function draw() { if (B.on && B.layer === 'deck' && !B.pick) { renderGrid(); if (B.tab === 'pads') renderBeatsRight(); } }
@@ -114,37 +143,40 @@
   function right() {
     const d = it(), s = d && d.song, seg = (name, items, cur) => `<span class="mini">${items.map(([v, t]) => `<button class="${v === cur ? 'on' : ''}" data-${name}="${v}">${t}</button>`).join('')}</span>`;
     fill('#playR', `<div class="row"><button class="btn acid sm" id="dkAdd">＋ 加歌</button><span class="tip" style="margin:0">${D.busy || '也可以把歌直接拖进窗口。文件还在原来的地方，不会动它。'}</span></div>
-      <div class="songs">${(D.songs || []).map(x => `<div class="song ${s && s.id === x.id ? 'on' : ''} ${x.here === false ? 'gone' : ''}"><button data-song="${x.id}" title="${esc(x.name)}">${esc(x.name)}</button><em>${x.here === false ? '文件不见了' : x.bpm ? `${x.bpm.toFixed(0)} 拍 · ${clockText(x.ms / 1000)}` : ''}</em><button class="act" data-forget="${x.id}" title="从歌单里拿掉，不删文件">×</button></div>`).join('') || '<p class="empty">还没有歌。MP3、WAV、FLAC、OGG 都行。</p>'}</div>
+      <div class="songs">${(D.songs || []).map(x => `<div class="song ${s && s.id === x.id ? 'on' : coming() && coming().song.id === x.id ? 'next' : ''} ${x.here === false ? 'gone' : ''}"><button data-song="${x.id}" title="${esc(x.name)}">${esc(x.name)}</button><em>${x.here === false ? '文件不见了' : x.bpm ? `${x.bpm.toFixed(0)} 拍 · ${clockText(x.ms / 1000)}` : ''}</em><button class="act" data-forget="${x.id}" title="从歌单里拿掉，不删文件">×</button></div>`).join('') || '<p class="empty">还没有歌。MP3、WAV、FLAC、OGG 都行。</p>'}</div>
       ${d ? `<div class="padname" style="margin:8px 0 2px;font-size:21px">${esc(s.name)}</div>
       <div class="padopts" style="grid-template-columns:64px 1fr"><label>位置</label><span>${seg('cue', CUES.map((c, i) => [i, c]), D.cue)} <button class="act" id="dkMark">改到现在这里</button></span>
         <label>循环</label><span>${seg('bars', [[.5, '半小节'], [1, '1'], [2, '2'], [4, '4 小节']], D.bars)} <button class="act" id="dkGrab">抓进五轨</button></span>
+        <label>下一首</label><span>${coming() ? `<em class="nextname">${esc(coming().song.name)}</em> <button class="btn sm acid" id="dkGo">接过去</button> <input type="range" id="dkX" min="0" max="100" value="${D.x * 100}" aria-label="从这首滑到下一首">` : `<em>${on(d) ? '在歌单里点一首' : '放起来以后，在歌单里点'}</em>`} <button class="act ${D.auto ? 'on' : ''}" id="dkAuto">${D.auto ? '✓ ' : ''}自动接歌</button></span>
         <label>变速</label><span><input type="range" id="dkSpeed" min="-12" max="12" step=".5" value="${((d.tempo || D.speed) - 1) * 100}"> <em id="dkSpeedV"></em></span>
         <label>拍子</label><span><em>${s.bpm.toFixed(1)} 拍/分${s.sure < .35 ? ' · 不太确定' : ''}</em> <button class="act" id="dkTap">跟着点</button><button class="act" id="dkOne">这里是第一拍</button><button class="act" id="dkHalf">÷2</button><button class="act" id="dkTwice">×2</button></span>
-        <label>旋钮</label><span><span class="row" id="fxChips">${rack().map((f, i) => `<button class="fxc" data-i="${i}">${FX[f.id].tag}</button>`).join('')}</span><em id="fxSay" style="font:13px var(--ui);min-height:0"></em></span>
+        <label>旋钮</label><span><span class="row" id="fxChips">${rack().map((f, i) => `<button class="fxc" data-i="${i}">${FX[f.id].tag}</button>`).join('')}${coming() ? `<button class="fxc ${B.cur === rack().length ? 'on' : ''}" data-i="${rack().length}">接歌</button>` : ''}</span><em id="fxSay" style="font:13px var(--ui);min-height:0"></em></span>
         <label>气氛</label><span class="row" style="gap:6px">${FUN.map(([id, n]) => `<button class="btn sm" data-fun="${id}">${n}</button>`).join('')}</span></div>` : ''}`);
     const tempo = () => { const el = $('#dkSpeedV'); if (!el || !d) return; const text = alone() ? `${d.tempo === 1 || !d.tempo ? '原速' : (d.tempo > 1 ? '快 ' : '慢 ') + Math.abs((d.tempo - 1) * 100).toFixed(1) + '%'}` : '跟着别的声音走'; if (el.textContent !== text) el.textContent = text; }; D.say = tempo; tempo();
     $('#playR').onclick = e => {
       const q = e.target.closest('button') || e.target, v = q.dataset, id = q.id;
-      if (v.song) { const go = () => { D.d[D.lead].tempo = 0; play(); }; load(v.song, D.lead, go); } else if (v.forget) forget(v.forget); else if (v.cue) { D.cue = +v.cue; draw(); if (on(d)) toCue(D.cue); else if (d) { send({do: 'seek', pos: s.cues[D.cue] * d.rate}); } } else if (v.bars) { D.bars = +v.bars; if (d && d.st.loop) loop(D.bars, true); draw(); }
-      else if (v.i) { B.cur = +v.i; paintKnob(); } else if (v.fun) B.engine.hit('fun', {snd: v.fun, mode: 'shot', choke: 9, tune: 0, vol: 70}, 0, 1, true);
+      if (v.song) { if (on(d)) { if (D.mix || D.x) return toast('先等这一首接完'); load(v.song, NEXT()); } else load(v.song, D.lead, () => play()); } else if (v.forget) forget(v.forget); else if (v.cue) { D.cue = +v.cue; draw(); if (on(d)) toCue(D.cue); else if (d) { send({do: 'seek', pos: s.cues[D.cue] * d.rate}); } } else if (v.bars) { D.bars = +v.bars; if (d && d.st.loop) loop(D.bars, true); draw(); }
+      else if (v.i) { B.cur = +v.i; paintKnob(); } else if (id === 'dkGo') go(); else if (id === 'dkAuto') { D.auto = !D.auto; draw(); toast(D.auto ? '一首快完就自动接下一首' : '不自动接了'); } else if (v.fun) B.engine.hit('fun', {snd: v.fun, mode: 'shot', choke: 9, tune: 0, vol: 70}, 0, 1, true);
       else if (id === 'dkAdd') pickFiles(); else if (id === 'dkMark') { const b = beat(d), t = where(d), c = s.cues.slice(); c[D.cue] = Math.max(0, s.first + Math.round((t - s.first) / b) * b); fine({cues: c}, `「${CUES[D.cue]}」改到 ${clockText(c[D.cue])}`); }
       else if (id === 'dkTap') tap(); else if (id === 'dkGrab') grab(); else if (id === 'dkOne') { const bar = 4 * beat(d); fine({first: ((where(d) - outDelay() / 1000) % bar + bar) % bar}, '记住了，小节从这里数'); } else if (id === 'dkHalf' || id === 'dkTwice') { const b = s.bpm * (id === 'dkHalf' ? .5 : 2); if (b >= 45 && b <= 240) fine({bpm: b}); }
     };
-    const sp = $('#dkSpeed'); if (sp) { sp.oninput = () => { if (!alone()) { sp.value = (d.tempo - 1) * 100; return toast('有别的声音在放，歌跟着它们的速度', true); } D.speed = d.tempo = 1 + sp.value / 100; send({do: 'tempo', to: d.tempo}); B.setup.bpm = Math.max(50, Math.min(200, s.bpm * d.tempo)); B.engine.setBpm(B.setup.bpm); tempo(); }; sp.onchange = () => sp.blur(); sp.ondblclick = () => { sp.value = 0; sp.oninput(); }; } paintKnob();
+    const sp = $('#dkSpeed'); if (sp) { sp.oninput = () => { if (!alone()) { sp.value = (d.tempo - 1) * 100; return toast('有别的声音在放，歌跟着它们的速度', true); } D.speed = d.tempo = 1 + sp.value / 100; send({do: 'tempo', to: d.tempo}); B.setup.bpm = Math.max(50, Math.min(200, s.bpm * d.tempo)); B.engine.setBpm(B.setup.bpm); tempo(); }; sp.onchange = () => sp.blur(); sp.ondblclick = () => { sp.value = 0; sp.oninput(); }; }
+    const xs = $('#dkX'); if (xs) { xs.oninput = () => { D.mix = null; if (!on(it())) { xs.value = 0; return toast('先放着歌，再接下一首'); } if (enter()) cross(xs.value / 100); }; xs.onchange = () => xs.blur(); } paintKnob();
   }
-  async function forget(id) { const left = await attempt(() => api('songRemove', id)); if (!left) return; D.d.forEach((d, i) => { if (d && d.song.id === id) { send({do: 'stop'}, i); D.d[i] = null; } }); D.songs = left; draw(); }
+  async function forget(id) { const left = await attempt(() => api('songRemove', id)); if (!left) return; calm(); D.d.forEach((d, i) => { if (d && d.song.id === id) { send({do: 'unload'}, i); D.d[i] = null; } }); D.songs = left; draw(); }
 
   Object.assign(W, {
     state: D, amount: {}, chain: () => B.engine.rack('deck'), tabs: ['pads', 'fx'], title: () => '打碟', arrived, load, where,
-    busy: () => D.d.some(on), stop() { D.d.forEach((d, i) => { if (on(d)) send({do: 'stop'}, i); }); },
+    busy: () => D.d.some(on), stop() { if (B.engine && B.engine.pair) calm(); D.d.forEach((d, i) => { if (on(d)) send({do: 'stop'}, i); }); },
     grid() { const d = on(it()) ? it() : D.d.find(on), s = d.st, bar = 4 * beat(d) / s.step * (d.rate / rate()); return {start: Math.max(s.frame, s.at) / rate() - phase(s.pos / d.rate, d, 4 * beat(d)) * bar, bar}; },
-    heard(m) { if (m.grab) { if (D.took) D.took(m.grab); D.took = null; return; } const d = D.d[m.d]; if (!d) return; const was = d.st; d.st = m; if (!was || was.on !== m.on || !!was.loop !== !!m.loop) this.paint(); },
+    extra: () => !!coming(), knob() { $$('#fxChips [data-i]').forEach(c => c.classList.toggle('on', +c.dataset.i === B.cur)); mixText(); }, cross, go, enter,
+    heard(m) { if (m.grab) { if (D.took) D.took(m.grab); D.took = null; return; } const d = D.d[m.d]; if (!d) return; const was = d.st; d.st = m; if (m.ended && m.d === D.lead && coming() && (on(coming()) || D.auto)) { if (on(coming())) cross(1); else go(); } if (!was || was.on !== m.on || !!was.loop !== !!m.loop) this.paint(); },
     cells: () => KEYS.map(k => ({name: k.name(), say: k.say(), state: k.lit && k.lit() ? 'play' : ''})),
     how: () => '<b>键 1 放歌，其他键加花样。</b>红线是现在，点下面那条整首歌的图能跳过去。搓碟也可以只点一下。',
     box(el) { if (!el.querySelector('#deckView')) { el.innerHTML = '<canvas id="deckView"></canvas>'; el.onclick = e => { const c = $('#deckView'), d = it(); if (!d || e.target !== c) return; const r = c.getBoundingClientRect(); if ((e.clientY - r.top) / r.height < .68) return; const span = beat(d), t = (e.clientX - r.left) / r.width * d.seconds, was = where(d); let off = on(d) ? phase(was, d, span) : 0; send({do: 'loop', to: 0}); send({do: 'seek', pos: Math.max(0, d.song.first + (Math.floor((t - d.song.first) / span) + off) * span) * d.rate}); }; } if (!D.draw) picture(); list(); },
     down(i) { const k = KEYS[i]; if (!it() && i > 1) return toast(D.busy || '先加一首歌'); B.held[i].t = performance.now(); k.down(); this.paint(); },
     up(i, h) { const k = KEYS[i]; if (k.up && it()) k.up(h, performance.now() - h.t < 230); },
-    turn(dir, held) { if (held === undefined || !B.held[held].way) return false; const k = KEYS[held]; if (k.turn && it()) { B.held[held].used = true; k.turn(Math.sign(dir)); } return true; },
+    turn(dir, held) { if (held === undefined && coming() && B.cur === rack().length) { D.mix = null; if (D.x === 0 && dir > 0 && !enter()) toast('先放着歌，再接下一首'); else cross(D.x + dir * .04); return true; } if (held === undefined || !B.held[held].way) return false; const k = KEYS[held]; if (k.turn && it()) { B.held[held].used = true; k.turn(Math.sign(dir)); } return true; },
     right,
     paint() { if (B.layer !== 'deck' || B.pick) return; if (D.say) D.say(); const c = this.cells(); $$('#beatPads .bp').forEach((el, i) => { const q = c[i]; if (!q) return; if (el.dataset.state !== q.state) el.dataset.state = q.state; const b = el.querySelector('b'), m = el.querySelector('em'); if (b.textContent !== q.name) b.textContent = q.name; if (m.textContent !== q.say) m.textContent = q.say; }); },
   });

@@ -24,7 +24,7 @@ Windows 本地 AI 语音输入法、八键配置、USB／BLE 麦克风与会议�
 - 状态：键盘灯显示录音、改稿、完成、出错；顶栏和托盘显示键盘电量，低于 15% 提醒一次。
 - 休眠：PADS 里选多久没用就休眠（5、15、30 分钟，1、2 小时，不休眠），随 SYNC 写入，需要新固件。
 - 键盘的声音：PADS 的「声音」里给开机、八个键和旋钮选 MP3 / WAV / OGG / FLAC，剪一段（开机最多 8 秒，其余 2 秒），经 USB 写入（sound_kit.py）。每次写入替换整套；键盘里的声音读不出来，所选片段留在本机 `Sounds/Keyboard`。开机声不需要新固件，按键和旋钮的声音需要。
-- 娱乐模式：顶栏切换「工作 / 娱乐」。八键打鼓垫，旋钮调效果（ui/beats.js 发声，ui/sounds.js 合成音色）。进入时借用键盘键位，退出时还原（beats.py、services.py）。音色、效果和自选音频保存在本机 `Beats`。旋钮需要新固件，八键不需要。五轨循环在音频线程里录放（ui/looper.js），可存 WAV；麦克风可以录进轨道，延迟用回放短音测量后扣除，只在使用者打开时工作。用法见 `docs/studio/04-鼓机与效果器方案.md`。
+- 娱乐模式：顶栏切换「工作 / 娱乐」，双击旋钮再按一个键换玩法。五种玩法：简单玩法（ui/grooves.js 的乐句）、跟我打（同一文件的谱子）、打碟（ui/deck.js 播放与找拍，ui/ways-deck.js 界面）、鼓机（ui/beats.js，ui/sounds.js 合成音色）、五轨循环（ui/looper.js，可录麦克风）。进入时借用键盘键位，退出时还原（beats.py、services.py）；旋钮需要新固件，八键不需要。设置、歌单、存下的局和自选音频在本机 `Beats`，歌曲文件只记位置。用法见 docs/studio/05-娱乐模式3.0.md 和 docs/studio/04-鼓机与效果器方案.md。
 - 日志：`%LOCALAPPDATA%\BabeaVoice\logs\studio.log`，只记录代码位置，不记录用户文本。
 
 安装：在 `setup.ps1`、`setup-models.ps1` 之后运行 `setup-fonts.ps1` 下载界面字体（OFL / Apache 2.0，不入库）。测试步骤见 `docs/studio/03-第二轮回家测试清单.md`。旧版 Tkinter 界面仍可用 `.venv/Scripts/python.exe client.py` 启动。

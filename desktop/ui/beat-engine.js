@@ -179,6 +179,8 @@ class BeatEngine {
     pair.node = node; node.port.onmessage = e => this.ondeck(e.data); return pair;
   }
   deck(d, c) { this.decks().node.port.postMessage({...c, d}, c.pcm ? c.pcm.map(p => p.buffer) : []); }
+  /* From deck a to the other one: loudness stays level, and only one of them has the low end. */
+  cross(a, x) { [[a, Math.cos(x * Math.PI / 2), x], [1 - a, Math.sin(x * Math.PI / 2), 1 - x]].forEach(([d, g, away]) => { const p = this.decks()[d]; this.smooth(p.fader.gain, g, .02); this.smooth(p.shelf.gain, -28 * Math.max(0, Math.min(1, (away - .42) / .16)), .03); }); }
   bass(d, out) { for (const n of this.decks()[d].cut) this.smooth(n.frequency, out ? 260 : 10, out ? .02 : .006); }
   chains() { return [this.pads, ...Object.values(this.racks), ...this.tracks.map(t => t.fx).filter(Boolean)]; }
   setBpm(bpm) { this.bpm = bpm; this.chains().forEach(c => c.setBpm(bpm)); }
