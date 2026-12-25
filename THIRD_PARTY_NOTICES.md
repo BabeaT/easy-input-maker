@@ -20,6 +20,7 @@ For project-owned material, the copyright and licensing entity is 深圳物启�
 | Asset | Intended form | Version / basis | License | Required handling |
 | --- | --- | --- | --- | --- |
 | WeChat official account QR image | README image at `assets/readme/wechat-qr.jpg` | Copied unmodified from `CY-CHENYUE/project-flow-cy` commit `7d3ad181f65e034b7b45cff916f15cfd8fc7db74`; SHA-256 `9daa1588d879a2572aefd7dcd7327208b5bb8110f2a7f6e9a9e6e7b1615d16e3` | GPL-3.0-or-later | Preserve the CY-CHENYUE copyright, source provenance, this notice, and the GPL-3.0-or-later license text |
+| Two display fonts inside `docs/studio/06-使用教程.html` | Embedded subsets, only the characters used | ZCOOL QingKe HuangYou, Copyright 2018 The ZCOOL QingKe HuangYou Project Authors; Anton, Copyright 2020 The Anton Project Authors | SIL OFL 1.1 | Keep the copyright names inside the font data and this notice; <https://openfontlicense.org> |
 
 `project-flow-cy` QR asset notice: Copyright (c) 2026 CY-CHENYUE. This asset is licensed under GPL-3.0-or-later. When copying, modifying, or distributing the asset or derivative versions, keep this notice and the license statement.
 

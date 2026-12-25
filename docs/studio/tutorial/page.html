@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>娱乐模式使用教程</title>
+<meta name="claude:search" content="BabeaT Studio 娱乐模式的使用教程。五种玩法逐个讲：简单玩法、跟我打、打碟、鼓机、五轨循环，还有录嘴、接歌和保存。页面上的键盘可以直接点响。">
+<style>
+{{fonts}}
+:root{color-scheme:light;--ink:#141414;--ink2:#4d4942;--paper:#F3EEE2;--sand:#E6DECA;--acid:#D8FF3E;--pink:#FF7EB6;--red:#E8261A;--head:"Tutorial Head","ZCOOL QingKe HuangYou","Microsoft YaHei UI","PingFang SC",sans-serif;--num:"Tutorial Num",Anton,Impact,sans-serif}
+*{box-sizing:border-box;min-width:0}html{scroll-padding-top:64px;scroll-behavior:smooth}
+body{margin:0;background:var(--paper);color:var(--ink);font:17px/1.7 "Microsoft YaHei UI","PingFang SC","Noto Sans SC",sans-serif;overflow-x:clip}
+.band{padding:clamp(36px,5vw,72px) max(5vw,16px)}.in{max-width:1180px;margin:0 auto}
+.dark{background:var(--ink);color:var(--paper)}.acid{background:var(--acid)}.sand{background:var(--sand)}
+h1,h2,h3{font-family:var(--head);font-weight:400;line-height:1.1;margin:0;text-wrap:balance}
+h1{font-size:clamp(40px,6vw,76px);color:var(--acid)}h2{font-size:clamp(34px,4.4vw,54px)}h3{font-size:26px;margin:34px 0 10px}
+h2+p{font-size:19px;margin:10px 0 26px;max-width:36em}p{max-width:42em;margin:0 0 14px}a{color:inherit}
+nav{scrollbar-width:none;position:sticky;top:0;z-index:5;background:var(--ink);color:var(--paper);display:flex;gap:4px;overflow-x:auto;padding:0 max(5vw,16px);border-bottom:2px solid #2d2a27}
+nav a{flex:none;padding:12px 11px;text-decoration:none;font-size:15px}nav a:hover,nav a:focus-visible{color:var(--acid)}
+button{font:inherit;color:inherit;cursor:pointer;border:0;background:none}:focus-visible{outline:3px solid var(--pink);outline-offset:2px}
+.hero{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:clamp(24px,4vw,56px);align-items:center}
+.hero p{font-size:19px}.tabs{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}.tabs button{padding:9px 15px;min-height:44px;background:#2b2926;border-radius:8px}.tabs .on{background:var(--acid);color:var(--ink)}
+.board{background:#E9E6DF;border-radius:22px;padding:18px;display:grid;grid-template-columns:minmax(0,4fr) minmax(0,1.25fr);gap:16px;align-items:center;color:var(--ink)}
+.caps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px}
+.caps button{background:#2c2a27;color:var(--paper);border-radius:11px;padding:9px 10px;min-height:104px;text-align:left;box-shadow:0 6px 0 #aaa59a;display:flex;flex-direction:column;font-size:16px;line-height:1.3}
+.caps b{font:400 24px/1 var(--num)}.caps span{margin-top:auto}.caps button:active,.caps .down{transform:translateY(4px);box-shadow:0 2px 0 #aaa59a}.caps .on{background:var(--acid);color:var(--ink)}.caps .wait{background:#7d8f3a;color:#fff}
+#dial{aspect-ratio:1;border-radius:50%;background:radial-gradient(circle at 34% 30%,#fff,#99958d);position:relative;box-shadow:0 5px 0 #aaa59a;width:100%;padding:0}#dial i{position:absolute;left:46%;top:8%;width:8%;height:26%;background:var(--red);border-radius:9px}
+#say{min-height:3.4em;margin:16px 0 0;max-width:none}.stop{background:var(--red);color:#fff;border-radius:8px;padding:9px 18px;min-height:44px}
+.steps{counter-reset:s;list-style:none;padding:0;margin:0;display:grid;gap:14px}.steps li{counter-increment:s;padding-left:58px;position:relative;max-width:44em;min-height:42px}
+.steps li::before{content:counter(s);position:absolute;left:0;top:0;width:42px;height:42px;border-radius:10px;background:var(--ink);color:var(--acid);font:400 24px/42px var(--num);text-align:center}.acid .steps li::before{color:#fff}.dark .steps li::before{background:var(--acid);color:var(--ink)}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(24px,4vw,52px);align-items:start}
+figure{margin:0}figure img{display:block;width:100%;height:auto;border-radius:12px;background:#222}figcaption{font-size:15px;color:var(--ink2);margin-top:8px}.dark figcaption{color:#bdb6a8}
+.map{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:18px 0 26px}.map div{background:var(--ink);color:var(--paper);border-radius:12px;padding:14px;min-height:92px}.dark .map div{background:#2b2926}
+.map b{font:400 30px/1 var(--num);color:var(--acid);margin-right:10px}.map strong{font-weight:700;font-size:18px}.map p{font-size:15px;line-height:1.5;margin:8px 0 0}.map p+p{color:var(--pink)}
+kbd{font:inherit;font-weight:700;background:var(--ink);color:var(--paper);padding:1px 8px;border-radius:6px;white-space:nowrap}.dark kbd{background:#3a3733}.acid kbd{color:#fff}
+table{border-collapse:collapse;width:100%;font-size:16px}th{text-align:left;font-weight:700;border-bottom:2px solid}td,th{padding:9px 12px 9px 0;vertical-align:top}td{border-bottom:1px solid #0003}.dark td{border-color:#fff3}.wide{overflow-x:auto}
+.try{background:var(--pink);color:var(--ink);border-radius:14px;padding:20px 24px;margin:24px 0 0}.try h3{margin:0 0 6px}.try p{margin:0 0 6px}.try p:last-child{margin:0}
+.score{display:flex;gap:4px;flex-wrap:wrap}.score i{font:400 17px/30px var(--num);width:30px;height:30px;border-radius:6px;background:var(--ink);color:var(--paper);text-align:center}.score .rest{background:#0002;color:#0008}.score .now{background:var(--red);color:#fff}
+.lesson{display:grid;grid-template-columns:44px minmax(0,1fr) minmax(0,1.25fr) auto;gap:14px;align-items:center;padding:13px 0;border-bottom:1px solid #0003}.lesson>b{font:400 30px/1 var(--num)}.lesson small{display:block;color:var(--ink2);font-size:15px}
+.hear{background:var(--ink);color:var(--acid);border-radius:8px;min-height:44px;padding:6px 18px;white-space:nowrap}
+video{width:100%;border-radius:12px;display:block;background:#000}details{border-bottom:1px solid #fff3;padding:12px 0}summary{cursor:pointer;font-weight:700;font-size:18px}details p{margin:8px 0 0}
+@media(max-width:860px){.hero,.two{grid-template-columns:minmax(0,1fr)}.lesson{grid-template-columns:36px minmax(0,1fr) auto}.lesson .score{grid-column:1/-1;grid-row:2}}
+@media(max-width:600px){body{font-size:16px}.map{grid-template-columns:repeat(2,minmax(0,1fr))}.board{grid-template-columns:minmax(0,1fr);padding:14px}#dial{width:96px;margin:auto}.caps{gap:7px}.caps button{padding:8px;font-size:14px;min-height:92px}table{font-size:14px}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+</style></head><body>
+
+<header class="band dark"><div class="in hero"><div><h1>娱乐模式<br>怎么玩</h1><p style="margin-top:20px">八个键，一个旋钮，五种玩法。不会打鼓也没关系，第一种玩法按下去就好听。</p><p>右边这个键盘能直接点响。先按 <kbd>1</kbd>，再按 <kbd>2</kbd>、<kbd>3</kbd>、<kbd>6</kbd>。</p></div>
+<div><div class="tabs" id="tabs" role="group" aria-label="换玩法"></div><div class="board"><div class="caps" id="caps"></div><button id="dial" aria-label="旋钮：点一下换音乐风格"><i></i></button></div><p id="say" aria-live="polite"></p><button class="stop" id="stop">全部停止</button></div></div></header>
+
+<nav aria-label="目录"><a href="#begin">开始之前</a><a href="#easy">1 简单玩法</a><a href="#teach">2 跟我打</a><a href="#deck">3 打碟</a><a href="#mix">接歌</a><a href="#pads">4 鼓机</a><a href="#tracks">5 五轨</a><a href="#mouth">录嘴</a><a href="#together">合在一起</a><a href="#keep">保存</a><a href="#sheet">速查</a><a href="#help">出问题</a></nav>
+
+<section class="band acid" id="film" hidden><div class="in"><h2>先看视频</h2><p>有配音和字幕，每种玩法都演示一遍。</p><video controls preload="metadata" src="../../output/BabeaT-娱乐模式视频教程.mp4"></video></div></section>
+
+<section class="band" id="begin"><div class="in"><h2>开始之前，记住三个动作</h2><p>进去、换玩法、停下来。会这三个就不会卡住。</p><div class="two"><div><ol class="steps">
+<li><b>进去。</b>打开 Studio，点顶上的「娱乐」。八个键和旋钮从打字变成玩音乐。点「工作」就切回来，原来的键位会还给你。</li>
+<li><b>换玩法。</b>双击旋钮，八个键上会写出五种玩法，按对应的键。再按一下旋钮就是不换了。也可以直接点屏幕上那一排名字。</li>
+<li><b>停下来。</b>点红色的「全部停止」，或者按电脑键盘的 <kbd>Esc</kbd>，所有声音立刻没有。双击旋钮以后，按 <kbd>8</kbd> 也一样。</li></ol>
+<h3>准备这些</h3><p>键盘插上 USB。声音从电脑出，用<b>有线耳机或电脑喇叭</b>；蓝牙会慢一两百毫秒，打鼓会觉得拖。</p><p>八个键不用刷固件。旋钮要新固件；没刷的话，把鼠标放在左边那一页，滚轮就是旋钮。</p>
+<h3>没带键盘也能玩</h3><p>电脑键盘的 <kbd>1 2 3 4</kbd> 和 <kbd>Q W E R</kbd> 是八个键，<kbd>←</kbd> <kbd>→</kbd> 转旋钮，空格是按旋钮。</p></div>
+{{shot:pick|双击旋钮以后，八个键上写着能去哪}}</div></div></section>
+
+<section class="band sand" id="easy"><div class="in"><h2>1 简单玩法：一个键，一段音乐</h2><p>什么时候按都不会乱，它会等到下一小节再进来。</p>{{keys:easy}}<div class="two"><div><ol class="steps">
+<li>按 <kbd>1</kbd>，鼓马上响。</li><li>按 <kbd>2</kbd> 加低音，按 <kbd>3</kbd> 加和弦，按 <kbd>6</kbd> 加旋律。键上写着「下一小节进」的，等一下就来。</li><li>再按一次，那一段在下一小节退出。</li><li>点下面的风格，正在放的几段一起换过去。</li><li>转旋钮加效果，按一下旋钮换下一种效果。</li><li>按住任意一个键一秒，全部停。</li></ol>
+<div class="try"><h3>像 DJ 那样推起来</h3><p>只留和弦 <kbd>3</kbd>，听四小节。加 <kbd>4</kbd> 镲。旋钮慢慢往左转，声音闷下去。然后同时按 <kbd>1</kbd> 和 <kbd>2</kbd>，把旋钮转回来。</p></div></div>
+<div>{{shot:easy|亮着的正在放，下面一排是六种风格}}<h3>六种风格</h3><div class="wide"><table><tr><th>风格</th><th>速度</th><th>什么味道</th></tr>{{styles}}</table></div></div></div></div></section>
+
+<section class="band" id="teach"><div class="in"><h2>2 跟我打：哪个键亮，就按哪个</h2><p>你不按，它就一直等你。按错了会告诉你该按哪个。</p><div class="two"><div><ol class="steps">
+<li><b>先认顺序。</b>亮哪个按哪个，慢慢来，对完两遍就记住了。想先听听，点「先听一遍」。</li><li><b>再跟音乐。</b>按一下旋钮，先听四下，然后跟着打四小节。有很轻的示范声带着你。</li><li><b>看它怎么说。</b>早了还是晚了，都会告诉你。打中七成就加快一档，一共慢、中、原速三档。没到也不扣分，同样速度再来。</li><li><b>变成循环。</b>学会了点它，这一段就放进五轨自己循环，可以接着往上叠。</li></ol><p style="margin-top:16px">转旋钮换课。每课后面有四个圆点，记着你练到哪一步，下次打开还在。</p></div>{{shot:teach|跟着打的时候，屏幕上键亮的那一刻按下去}}</div>
+<h3>九节课的谱子</h3><p>一格半拍，数字就是要按的键，点是空一下。点「听」可以在这里先听。</p><div id="lessons">{{lessons}}</div></div></section>
+
+<section class="band dark" id="deck"><div class="in"><h2>3 打碟：放你自己的歌</h2><p>支持 MP3、WAV、FLAC、OGG，一首最长 15 分钟。只记住文件在哪，不复制，也不改你的歌。</p>{{keys:deck}}<div class="two"><div><ol class="steps">
+<li>点「加歌」，或者把歌直接拖进窗口。第一次放要等几秒，它在找拍子。</li><li>按 <kbd>1</kbd> 播放。红线是现在的位置，白线是每一小节的开头。</li><li>按 <kbd>2</kbd> 跳到高潮。上面八个键，挨个试一遍就懂了。</li></ol>
+<h3>拍子没对上？</h3><p>白线应该落在鼓点上。没落上，按下面的来：</p><p><b>整个都不准：</b>跟着歌点八下「跟着点」。<br><b>快慢差一倍：</b>点「÷2」或「×2」。<br><b>白线不在第一拍上：</b>听到「一」的时候点「这里是第一拍」。</p><p>改过一次就记住了。现场录音那种忽快忽慢的歌，没法完全对准。</p></div>
+<div>{{shot:deck|上面是放大的波形，下面是整首歌，点一下能跳过去}}<h3>右边那一页还能做什么</h3><p><b>位置：</b>开头、起来、高潮、结尾是它猜的。不准就放到那里，点「改到现在这里」。</p><p><b>变速：</b>拖动滑块。音高会跟着变，和真唱机一样。双击滑块回到原速。</p><p><b>气氛：</b>气笛、嘿、欢呼、警笛、倒带，随时点。</p></div></div>
+<div class="try"><h3>三招最好用的</h3><p><b>砸低音：</b>高潮前按住 <kbd>8</kbd>，再按住 <kbd>5</kbd>，等到小节开头一起松手。</p><p><b>越来越碎：</b>按住 <kbd>4</kbd>，慢慢往右转旋钮，到最碎时松手，马上按 <kbd>2</kbd> 跳到高潮。</p><p><b>搓一下再走：</b>点一下 <kbd>7</kbd>，它自己搓一拍，拍子不会断。</p></div></div></section>
+
+<section class="band dark" id="mix" style="padding-top:0"><div class="in"><h2>接歌：一首滑进下一首</h2><p>两首歌的拍子自动对好，低音只留一首，不会糊。</p><div class="two"><div><ol class="steps">
+<li>先放着一首，再点歌单里的另一首。它变成粉色，就是下一首。</li><li>点「接过去」，八小节里自己滑过去。</li><li>想自己控制：一直按旋钮，换到「接歌」，慢慢往右转。转到头就接完了。</li><li>想省事：打开「自动接歌」，它会按歌单一首接一首。</li></ol><p style="margin-top:16px">下一首会先用这一首的速度，接完再慢慢回到自己的速度。两首差太多（大约 13% 以上）就对不上拍子，它会提示，并直接滑过去。挑速度接近的歌最好听。</p></div>{{shot:mix|两条波形，白线上下对齐，就是拍子对上了}}</div></div></section>
+
+<section class="band" id="pads"><div class="in"><h2>4 鼓机：八个键，八个鼓</h2><p>想怎么打就怎么打。不知道打什么，点「放一段节奏」，跟着它往上加。</p>{{keys:pads}}<div class="two"><div><h3 style="margin-top:0">边打边用旋钮</h3><p><b>转：</b>现在这个效果多一点、少一点。<br><b>按一下：</b>换下一个效果。<br><b>按住一个键再转：</b>调这个键的音高。<br><b>按住一个键再按旋钮：</b>效果全关。</p>
+<h3>SOUND 页：换声音</h3><p>六套音色，点一下整套换掉。想单独换一个，先打一下那个键，再从 45 个声音里挑。</p><p>每个键还能改音高、音量，选「打一下、按住才响、循环」。「我的」里可以放自己的 MP3 或 WAV，剪一段，最长 30 秒。</p><p>改好了点「把现在这套存成我的」，最多 12 套。改乱了点「恢复推荐」。</p></div>
+<div>{{shot:sound|SOUND 页：上面换整套，下面换单个}}</div></div>
+<h3>FX 页：十种效果</h3><p>打勾的会排进旋钮，用箭头调顺序。推荐的六个已经排好。</p><div class="wide"><table><tr><th>效果</th><th>听起来</th><th>什么时候用</th></tr>{{effects}}</table></div></div></section>
+
+<section class="band sand" id="tracks"><div class="in"><h2>5 五轨：录一段，叠一段</h2><p>就是 RC-505 那种玩法。录一段，它自己循环，再一层一层往上加。</p>{{keys:tracks}}<div class="two"><div><h3 style="margin-top:0">先叠两层试试</h3><ol class="steps"><li>按 <kbd>1</kbd>。八个键变回鼓，先数四下。</li><li>数完开始打。打完<b>按一下旋钮</b>，它马上接上，开始循环。早一点按没关系，它会录到小节末尾。</li><li>按 <kbd>2</kbd>，打第二层，再按一下旋钮。</li><li>录砸了，按 <kbd>6</kbd> 撤销。再按一次又回来。</li></ol>
+<h3>给一条轨加效果</h3><p>直接转旋钮，只改<b>粉色框</b>的那一轨，随时能调回来。打的时候转，效果会跟着录进去，就改不了了。</p></div>
+<div>{{shot:tracks|第二轨叠上去了，粉色框是旋钮正在管的那一轨}}<h3>LOOP 页</h3><p><b>第一轨怎么录：</b>听节拍器、听鼓点，或者「自由打」。自由打不数拍，你打多长就是多长。</p><p><b>总觉得慢半拍：</b>把「往前挪一点」加到 20–60 毫秒试试。</p><p>一轨最长一分钟。撤销只能退一步。</p></div></div></div></section>
+
+<section class="band" id="mouth"><div class="in"><h2>录嘴：用嘴打鼓也行</h2><p>beatbox、说唱、拍桌子，都能录进五轨里循环。</p><div class="two"><div><ol class="steps"><li><b>戴上耳机。</b>不戴的话，喇叭里的伴奏会一起录进去。</li><li>打开 MIC 页，点「打开麦克风」。默认用键盘上的麦克风，旁边可以换。</li><li><b>对延迟。</b>把耳机贴近麦克风，点「对一下」，会响五声，自己算好。换了耳机或麦克风要重新对。</li><li>在五轨里按一个轨道键，数完拍就开口。</li><li><b>录满自动接上，不用按键。</b>要重来就按一下旋钮，这一遍作废。</li></ol></div>
+<div>{{shot:mouth|录满两小节，自动开始循环}}<h3>可以调的</h3><p><b>一次录几小节：</b>1、2、4、8，默认 2。<br><b>录音音量：</b>上面那条变红，就是太大了。<br><b>安静时自动静音：</b>默认开着，免得叠几层以后沙沙响。轻声细语被切掉，就改成「照样录」。</p><p>按住 <kbd>8</kbd> 再按旋钮，也能开关麦克风。切回工作模式，麦克风会自动关掉。</p></div></div></div></section>
+
+<section class="band acid" id="together"><div class="in"><h2>合在一起玩</h2><p>所有声音共用一套小节。谁先响，谁定速度，后来的自己跟上。</p><div class="two"><div><h3 style="margin-top:0">歌上面打鼓</h3><ol class="steps"><li>在打碟里放一首歌。</li><li>双击旋钮，按 <kbd>5</kbd> 去五轨。歌继续放。</li><li>按 <kbd>1</kbd> 录一段鼓，按旋钮接上。它和歌的小节是对齐的。</li></ol><h3>把歌里的一段变成循环</h3><p>在打碟里听到喜欢的地方，按 <kbd>3</kbd> 循环，再点「抓进五轨」。它会放进第一条空轨，先不出声，去五轨按那个键就响。</p></div>
+<div>{{shot:together|歌还在放，第一轨的鼓跟着它循环}}<h3>歌上面加简单玩法</h3><p>歌放着，换到简单玩法按键就行，速度会跟上。这些段落是 A 小调和 C 大调，和歌不合的话，只用鼓 <kbd>1</kbd>、镲 <kbd>4</kbd>、打击 <kbd>5</kbd> 最稳。</p></div></div></div></section>
+
+<section class="band" id="keep"><div class="in"><h2>保存和发给朋友</h2><p>关掉窗口，轨道就没了。想留着，先存。</p><div class="wide"><table class="stack"><tr><th>点哪里</th><th>存下什么</th><th>放在哪</th></tr>
+<tr><td><b>保存这一局</b>（LOOP 页）</td><td>五条轨、音量、效果、速度。下次点它的名字接着玩，打开以后按 <kbd>8</kbd> 全播。歌和简单玩法不在里面。</td><td>Studio 里，最多 50 局</td></tr>
+<tr><td><b>录现场</b>（LOOP 页）或<b>录下来</b>（鼓垫下面）</td><td>你听到的全部，节拍器除外</td><td>文档 / BabeaT，WAV 文件</td></tr>
+<tr><td><b>只存一圈</b>（LOOP 页）</td><td>正好一圈，首尾接得上，适合当口播背景音乐</td><td>文档 / BabeaT，WAV 文件</td></tr></table></div><p style="margin-top:16px">录现场时放了别人的歌，发出去之前想一下版权。Studio 自带的声音都是程序算出来的，随便用。</p></div></section>
+
+<section class="band sand" id="sheet"><div class="in"><h2>旋钮速查</h2><p>一颗旋钮，在不同玩法里管不同的事。</p><div class="wide"><table class="stack"><tr><th>玩法</th><th>转</th><th>按一下</th><th>按住键再转</th></tr>
+<tr><td><b>简单玩法</b></td><td>效果多少</td><td>换效果</td><td>–</td></tr><tr><td><b>跟我打</b></td><td>换课</td><td>开始 / 停下</td><td>–</td></tr><tr><td><b>打碟</b></td><td>效果多少，或者接歌</td><td>换效果，最后一个是接歌</td><td>2 换位置，3 换长短，4 换碎度，7 搓碟</td></tr><tr><td><b>鼓机</b></td><td>效果多少</td><td>换效果</td><td>这个键的音高</td></tr><tr><td><b>五轨</b></td><td>粉色框那轨的效果</td><td>换效果；录音时是收尾</td><td>1–5 音量，7 速度，8 总音量</td></tr></table></div><p style="margin-top:16px">双击旋钮，在哪里都是换玩法。</p></div></section>
+
+<section class="band dark" id="help"><div class="in"><h2>出问题的时候</h2><p>按你看到的现象找。</p>
+<details open><summary>停不下来</summary><p>按 <kbd>Esc</kbd>，或者点红色的「全部停止」。只点「停」的话，回声和切片会继续响一会儿，这是效果本来的样子。</p></details>
+<details><summary>按了没声音</summary><p>看窗口里的音量。看 Windows 的声音是不是从你戴的耳机出。简单玩法里看键上写什么，「下一小节进」就是还没轮到。</p></details>
+<details><summary>按下去过一会儿才响</summary><p>多半是蓝牙耳机，换有线的。左边那页底下写着出声延迟。</p></details>
+<details><summary>转旋钮没反应</summary><p>键盘还是旧固件。先用鼠标滚轮，或者电脑键盘的 <kbd>←</kbd> <kbd>→</kbd>。</p></details>
+<details><summary>歌加不进去，或者放不了</summary><p>要 MP3、WAV、FLAC 或 OGG，5 秒到 15 分钟。音乐软件里下载的加密文件放不了。写着「文件不见了」，就是歌被移走或改名了，重新加一次。</p></details>
+<details><summary>叠上去的和前面对不齐</summary><p>打鼓的：LOOP 页「往前挪一点」。录嘴的：MIC 页重新「对一下」。</p></details>
+<details><summary>回到工作模式，键位不对</summary><p>插好 USB，重新打开 Studio，它会自动换回原来的。</p></details></div></section>
+
+<script>
+{{code}}
+</script>
+<script>{
+const WAYS={{waydata}}, KITS=SOUNDS.KITS, $=s=>document.querySelector(s), all=s=>[...document.querySelectorAll(s)];
+let ctx=null, way='easy', style='street', on=Array(8).fill(null), start=0, bar=0, timers=[], live=[];
+const now=()=>ctx.currentTime, wake=()=>{ctx=ctx||new AudioContext(); if(ctx.state!=='running') ctx.resume();}, kit=()=>KITS.find(k=>k.id===(way==='pads'?'street':style));
+const buffer=parts=>{const b=ctx.createBuffer(parts.length,parts[0].length,GROOVES.SR); parts.forEach((p,c)=>b.copyToChannel(p,c)); return b;}, made={};
+function play(b,at,gain=1,loop=false,from=0){const s=ctx.createBufferSource(),g=ctx.createGain(); s.buffer=b; s.loop=loop; g.gain.value=gain; s.connect(g).connect(ctx.destination); s.start(at,from); live.push(s); s.onended=()=>{live=live.filter(x=>x!==s);}; return {s,g,at};}
+function hit(p,at=0){const b=made[p.snd]=made[p.snd]||buffer([GROOVES.sound(p.snd)]), v=play(b,at,(p.vol/100)**1.6*.8); v.s.playbackRate.value=2**(p.tune/12);}
+const edge=()=>{const past=((now()-start)%bar+bar)%bar; return past<.08?now()+.01:now()+bar-past;};
+function phrase(i){const k=style+i; return made[k]=made[k]||buffer(GROOVES.render(style,i,240/kit().bpm));}
+function enter(i,at){const v=play(phrase(i),at,.8,true,(((at-start)%(4*bar))+4*bar)%(4*bar)); on[i]=v;}
+function toggle(i){const c=on[i]; if(c){c.s.stop(edge()); on[i]=null;} else {const first=!on.some(Boolean); if(first){bar=240/kit().bpm; phrase(i); start=now()+.05;} else phrase(i); enter(i,first?start:edge());} paint();}
+function restyle(){const was=on.map((c,i)=>c?i:-1).filter(i=>i>=0); style=KITS[(KITS.findIndex(k=>k.id===style)+1)%KITS.length].id; if(was.length){was.forEach(phrase); const at=edge(); was.forEach(i=>on[i].s.stop(at)); bar=240/kit().bpm; start=at; was.forEach(i=>enter(i,at)); was.forEach(i=>phrase(i));} say(`风格：${kit().cn}。再点旋钮换下一种。`); paint();}
+function stop(){timers.forEach(clearTimeout); timers=[]; live.forEach(s=>{try{s.stop();}catch(e){}}); on=Array(8).fill(null); all('.now').forEach(e=>e.classList.remove('now')); paint();}
+const say=t=>{$('#say').textContent=t;};
+function paint(){all('#caps button').forEach((b,i)=>{const c=on[i]; b.classList.toggle('on',!!c&&now()>=c.at); b.classList.toggle('wait',!!c&&now()<c.at);}); $('#dial').firstElementChild.style.transform=`rotate(${KITS.findIndex(k=>k.id===style)*30}deg)`; $('#dial').firstElementChild.style.transformOrigin='50% 162%';}
+function open(w){stop(); way=w; $('#tabs').innerHTML=Object.entries(WAYS).map(([id,x])=>`<button class="${id===w?'on':''}" data-way="${id}">${x.name}</button>`).join(''); $('#caps').innerHTML=WAYS[w].keys.map((k,i)=>`<button data-k="${i}"><b>${i+1}</b><span>${k[0]}</span></button>`).join(''); say(WAYS[w].say); paint();}
+function press(i){const k=WAYS[way].keys[i], b=all('#caps button')[i]; b.classList.add('down'); setTimeout(()=>b.classList.remove('down'),120); wake(); if(way==='easy'){toggle(i); say(on[i]?`${k[0]}进来了。再按一次就退出。`:`${k[0]}退出。`);} else {if(way==='pads'||way==='teach') hit(kit().pads[i]); say(`键 ${i+1}，${k[0]}：${k[1]}${k[2]?'　'+k[2]:''}`);}}
+function lesson(n,row){stop(); wake(); const l=GROOVES.LESSONS[n], one=30/l.bpm[1], steps=GROOVES.lessonSteps(l), pads=KITS.find(k=>k.id===l.kit).pads, at=now()+.12, cells=[...row.querySelectorAll('.score i')], rounds=16/steps.length*2; for(let r=0;r<rounds;r++) steps.forEach((k,s)=>{const t=(r*steps.length+s)*one; if(k>=0) hit(pads[k],at+t); timers.push(setTimeout(()=>{cells.forEach((c,j)=>c.classList.toggle('now',j===s));},(t+.12)*1000));}); timers.push(setTimeout(()=>cells.forEach(c=>c.classList.remove('now')),rounds*steps.length*one*1000+120));}
+$('#tabs').onclick=e=>{const b=e.target.closest('[data-way]'); if(b) open(b.dataset.way);}; $('#caps').onpointerdown=e=>{const b=e.target.closest('[data-k]'); if(b) press(+b.dataset.k);}; $('#caps').onkeydown=e=>{const b=e.target.closest('[data-k]'); if(b&&(e.key==='Enter'||e.key===' ')){e.preventDefault(); if(!e.repeat) press(+b.dataset.k);}};
+$('#dial').onclick=()=>{wake(); if(way==='easy') restyle(); else say('这里的旋钮只能看。真键盘上，双击它换玩法。');}; $('#stop').onclick=stop; $('#lessons').onclick=e=>{const b=e.target.closest('.hear'); if(b) lesson(+b.dataset.n,b.closest('.lesson'));};
+addEventListener('keydown',e=>{if(e.ctrlKey||e.altKey||e.metaKey||e.target.tagName==='VIDEO') return; const i='1234qwer'.indexOf(e.key.toLowerCase()); if(e.key==='Escape') stop(); else if(i>=0&&e.key.length===1&&!e.repeat) press(i);});
+const film=$('#film video'); const show=()=>{$('#film').hidden=false;}; film.addEventListener('loadedmetadata',show); if(film.readyState>0) show();
+setInterval(()=>{if(on.some(Boolean)) paint();},80); open('easy');
+}</script></body></html>

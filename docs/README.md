@@ -9,6 +9,8 @@
 - `getting-started/README.md` — 环境准备、首次构建与宿主测试
 - `getting-started/flash-and-recovery.md` — EasyInput V2.0 烧录、下载模式和正常启动恢复
 - `contributing/how-to-contribute.md` — 提交想法、问题反馈、Fork、分支与 Pull Request 的中文新手流程
+- `studio/06-使用教程.html` — BabeaT Studio 娱乐模式图文教程，下载后用浏览器打开，键盘可以直接点响
+- `studio/video/README.md` — 视频教程的脚本与生成方法
 - `hardware/easyinput-v2-safety.md` — 当前板引脚、GPIO8、BOOT 与证据边界
 - `teaching/ai-vibe-coding.md` — 面向学员的 AI 修改回路与首个灯光练习
 - `security/audio-control-v1.md` — 当前音频控制 wire、兼容要求与可信网络边界
