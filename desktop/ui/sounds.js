@@ -130,6 +130,6 @@ const SOUNDS = (() => {
       beat: {4: 'x...x...x...x...x...x...x...x...', 5: '....x.......x.......x.......x...', 6: '..x.......x.......x.......x.x...', 3: 'x...............x.......x.......'}},
   ];
   const CATS = {KICK: '底鼓', SNARE: '军鼓', CLAP: '拍手', HAT: '镲', PERC: '打击', BASS: '低音', KEYS: '键盘乐', FUN: '好玩的'};
-  return {SR, LIB: L, KITS, CATS};
+  return {SR, LIB: L, KITS, CATS, tools: {make, mix, env, drive, lp, hp, bp, sweep, saw, epiano, chord, midi, room, sampler, TAU}};
 })();
 if (typeof module !== 'undefined') module.exports = SOUNDS;

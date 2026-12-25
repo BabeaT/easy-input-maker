@@ -25,7 +25,7 @@ const FX_DEFAULT = ['filter', 'echo', 'space', 'stutter', 'tape', 'crush'];
 const freshFx = () => Object.keys(FX).map(id => ({id, on: FX_DEFAULT.includes(id), opt: Object.fromEntries(Object.entries(FX[id].opts).map(([k, o]) => [k, o[2]]))}));
 /* delay: milliseconds, null until measured; out: the speaker's own delay at that time */
 const freshMic = () => ({device: '', bars: 2, gain: 100, gate: true, hear: false, delay: null, out: 0});
-const freshSetup = () => { const k = SOUNDS.KITS[0]; return {v: 1, kit: k.id, bpm: k.bpm, vol: 85, pads: k.pads.map(p => ({...p})), fx: freshFx(), mine: [], rhythm: 'click', nudge: 0, mic: freshMic()}; };
+const freshSetup = () => { const k = SOUNDS.KITS[0]; return {v: 1, kit: k.id, bpm: k.bpm, vol: 85, pads: k.pads.map(p => ({...p})), fx: freshFx(), mine: [], rhythm: 'click', nudge: 0, way: 'easy', style: k.id, mic: freshMic()}; };
 
 /* Anything read from disk is repaired rather than trusted. */
 function repairSetup(raw, samples) {
@@ -37,13 +37,13 @@ function repairSetup(raw, samples) {
     .map(f => ({id: f.id, on: !!f.on, opt: Object.fromEntries(Object.entries(FX[f.id].opts).map(([k, o]) => [k, o[1].some(([v]) => v === (f.opt || {})[k]) ? f.opt[k] : o[2]]))}));
   for (const f of base.fx) if (!fx.some(g => g.id === f.id)) fx.push({...f, on: false});
   if (!fx.some(f => f.on)) fx[0].on = true;
-  return {v: 1, kit: String(raw.kit || base.kit), rhythm: ['click', 'beat', 'off'].includes(raw.rhythm) ? raw.rhythm : 'click', nudge: num(raw.nudge, 0, 120, 0), mic: (m => ({device: String(m.device || '').slice(0, 200), bars: [1, 2, 4, 8].includes(m.bars) ? m.bars : 2, gain: num(m.gain, 0, 400, 100), gate: m.gate !== false, hear: m.hear === true, delay: m.delay === null || m.delay === undefined ? null : num(m.delay, 0, 600, null), out: num(m.out, 0, 2000, 0)}))(raw.mic || {}),
+  return {v: 1, kit: String(raw.kit || base.kit), rhythm: ['click', 'beat', 'off'].includes(raw.rhythm) ? raw.rhythm : 'click', nudge: num(raw.nudge, 0, 120, 0), way: WAYS[raw.way] ? raw.way : 'easy', style: GROOVES.STYLES[raw.style] ? raw.style : base.style, mic: (m => ({device: String(m.device || '').slice(0, 200), bars: [1, 2, 4, 8].includes(m.bars) ? m.bars : 2, gain: num(m.gain, 0, 400, 100), gate: m.gate !== false, hear: m.hear === true, delay: m.delay === null || m.delay === undefined ? null : num(m.delay, 0, 600, null), out: num(m.out, 0, 2000, 0)}))(raw.mic || {}),
     bpm: num(raw.bpm, 50, 200, base.bpm), vol: num(raw.vol, 0, 100, 85), pads: pads(raw.pads, base.pads), fx,
     mine: (Array.isArray(raw.mine) ? raw.mine : []).filter(m => m && m.name).slice(0, 12).map(m => ({id: String(m.id), name: String(m.name).slice(0, 20), bpm: num(m.bpm, 50, 200, 92), pads: pads(m.pads, base.pads)}))};
 }
 
 /* ---------- state and playing ---------- */
-const B = {on: false, tab: 'pads', sel: 4, setup: null, samples: {}, play: {on: false, keys: 'off', note: ''}, engine: null, amount: {}, cur: 0, held: {}, loops: {}, cat: 'KICK', transit: null, demo: null, busy: false, layer: 'pads', press: 0};
+const B = {on: false, tab: 'pads', sel: 4, setup: null, samples: {}, play: {on: false, keys: 'off', note: ''}, engine: null, amount: {}, cur: 0, held: {}, loops: {}, cat: 'KICK', transit: null, demo: null, busy: false, layer: 'pads', press: 0, pick: false, back: 'pads'};
 const PC_KEYS = ['1', '2', '3', '4', 'q', 'w', 'e', 'r'];
 const rack = () => B.setup.fx.filter(f => f.on);
 let beatsSaver = 0;
@@ -60,7 +60,7 @@ async function startEngine() {
 function applySetup() {
   const e = B.engine; if (!e) return; e.setBpm(B.setup.bpm); setVolume();
   for (const f of B.setup.fx) {
-    if (!f.on) for (const t of L.tracks) { if (t.amount[f.id]) { t.amount[f.id] = 0; e.tracks[t.i].fx.set(f.id, 0); } }
+    if (!f.on) { for (const t of L.tracks) if (t.amount[f.id]) { t.amount[f.id] = 0; e.tracks[t.i].fx.set(f.id, 0); } for (const w of Object.values(WAYS)) if (w.amount && w.amount[f.id]) { w.amount[f.id] = 0; w.chain().set(f.id, 0); } }
     if (!f.on) B.amount[f.id] = 0; e.option(f.id, f.opt); e.set(f.id, B.amount[f.id] || 0);
   }
   B.setup.pads.forEach(p => prepare(p.snd));
@@ -80,7 +80,7 @@ async function setMode(on) {
   try {
     if (on) {
       const saved = await api('beats'); B.samples = saved.samples; B.setup = repairSetup(saved.setup, B.samples);
-      B.amount = {}; B.cur = 0; B.layer = 'pads'; await startEngine();
+      B.amount = {}; B.cur = 0; B.pick = false; B.layer = B.back = B.setup.way; await startEngine();
     }
     enterMode(on);
     B.play = await api('playMode', on); if (B.play.on !== on) enterMode(B.play.on);
@@ -90,23 +90,25 @@ async function setMode(on) {
 function enterMode(on) {
   B.on = on; document.body.classList.toggle('play', on); paintMode();
   if (on) { $$('.spread').forEach(s => s.classList.toggle('on', s.id === 's-play')); renderBeats(); }
-  else { leaveLoops(); stopDemo(); if (B.engine) { B.engine.stopAll(); setTimeout(() => { if (!B.on) B.engine.ctx.suspend(); }, 300); } B.held = {}; B.loops = {}; if (B.cut) { stopCut(); SND.cut = null; B.cut = false; } showTab(current); }
+  else { leaveLoops(); stopDemo(); if (B.engine) { B.engine.silence(); setTimeout(() => { if (!B.on) B.engine.ctx.suspend(); }, 300); } B.held = {}; B.loops = {}; if (B.cut) { stopCut(); SND.cut = null; B.cut = false; } showTab(current); }
 }
 function paintMode() { $$('#mode button').forEach(b => { b.classList.toggle('on', (b.dataset.mode === 'play') === B.on); b.disabled = B.busy; }); }
 // The tray or a failed switch can also change the mode.
 function onPlayEvent(p) { B.play = p; if (B.busy) return; if (p.on !== B.on) { setMode(p.on); return; } if (B.on) paintStatus(); }
 
 function padDown(i, from) {
-  if (!B.on || B.held[i]) return; if (B.layer === 'tracks') return loopDown(i, from); const pad = B.setup.pads[i], e = B.engine; if (!pad || !e) return;
+  if (!B.on || B.held[i]) return; if (B.pick) return pickWay(i); const way = WAYS[B.layer];
+  if (way.down) { B.held[i] = {from, way: B.layer, used: false}; light(i, true); return way.down(i); }
+  if (B.layer === 'tracks') return loopDown(i, from); const pad = B.setup.pads[i], e = B.engine; if (!pad || !e) return;
   B.held[i] = {from, voice: null}; if (B.sel !== i) { B.sel = i; if (B.tab === 'sounds' && !B.cut) renderBeatsRight(); markSel(); }
   if (pad.mode === 'loop' && B.loops[i]) { e.end(B.loops[i]); delete B.loops[i]; light(i, false); return; }
   e.loop({do: 'cut', at: e.frame(e.ctx.currentTime)}); // a new hit ends the ringing tail of the last take
   const v = e.hit('pad' + i, pad); B.held[i].voice = v; if (v && L.rec) takeHit(e.ctx.currentTime); if (pad.mode === 'loop' && v) B.loops[i] = v;
   light(i, true); splash(i);
 }
-function padUp(i) { const h = B.held[i]; if (!h) return; delete B.held[i]; if (h.track) return loopUp(i, h); const pad = B.setup.pads[i]; if (pad.mode === 'hold' && h.voice) B.engine.end(h.voice, 0, .03); if (pad.mode !== 'loop' || !B.loops[i]) light(i, false); }
+function padUp(i) { const h = B.held[i]; if (!h) return; delete B.held[i]; if (h.way) { light(i, false); if (WAYS[h.way].up) WAYS[h.way].up(i, h); return; } if (h.track) return loopUp(i, h); const pad = B.setup.pads[i]; if (pad.mode === 'hold' && h.voice) B.engine.end(h.voice, 0, .03); if (pad.mode !== 'loop' || !B.loops[i]) light(i, false); }
 function light(i, on) { const p = $(`#beatPads [data-pad="${i}"]`); if (p) p.classList.toggle('hit', on); }
-function markSel() { $$('#beatPads [data-pad]').forEach(p => p.classList.toggle('sel', +p.dataset.pad === (B.layer === 'pads' ? B.sel : L.cur))); }
+function markSel() { $$('#beatPads [data-pad]').forEach(p => p.classList.toggle('sel', !B.pick && !WAYS[B.layer].cells && +p.dataset.pad === (B.layer === 'pads' ? B.sel : L.cur))); }
 function splash(i) {
   const p = $(`#beatPads [data-pad="${i}"]`); if (!p) return; const s = document.createElement('i'); s.className = 'splash';
   s.innerHTML = splatSVG(['#D8FF3E', '#FF7EB6', '#4DA3FF', '#FFC83D'][i % 4], 9, 130, (Math.random() * 1e6) | 0); p.appendChild(s); setTimeout(() => s.remove(), 380);
@@ -117,7 +119,8 @@ function turn(dir) {
   if (!B.on) return; const now = performance.now(), quick = now - lastTurn < 45 ? 2 : 1; lastTurn = now;
   const held = Object.keys(B.held)[0];
   if (held !== undefined && B.held[held].track) return loopTurn(+held, dir * quick);
-  if (held !== undefined) { // a held pad borrows the knob: tune it
+  if (WAYS[B.layer].turn && WAYS[B.layer].turn(dir * quick, held)) return;
+  if (held !== undefined && !B.held[held].way) { // a held pad borrows the knob: tune it
     const pad = B.setup.pads[held]; pad.tune = Math.max(-24, Math.min(24, pad.tune + dir)); const v = B.held[held].voice || B.loops[held]; if (v) B.engine.retune(v, pad.tune);
     saveBeats(); const t = $(`#beatPads [data-pad="${held}"] .tn`); if (t) t.textContent = tuneText(pad.tune); if (B.tab === 'sounds' && !B.cut) renderBeatsRight(); return;
   }
@@ -125,13 +128,14 @@ function turn(dir) {
   setAmount(f.id, Math.max(min, Math.min(1, Math.round(((amounts()[f.id] || 0) + dir * quick * .05) * 20) / 20)));
 }
 /* The knob works on the pads, or on the track last touched. */
-const amounts = () => B.layer === 'tracks' ? L.tracks[L.cur].amount : B.amount;
-function setAmount(id, v) { amounts()[id] = v; if (B.layer === 'tracks') B.engine.track(L.cur).fx.set(id, v); else B.engine.set(id, v); paintKnob(); }
+const amounts = () => WAYS[B.layer].amount || (B.layer === 'tracks' ? L.tracks[L.cur].amount : B.amount);
+const chain = () => WAYS[B.layer].chain ? WAYS[B.layer].chain() : B.layer === 'tracks' ? B.engine.track(L.cur).fx : B.engine.pads;
+function setAmount(id, v) { amounts()[id] = v; chain().set(id, v); paintKnob(); }
 function nextFx() {
-  if (!B.on) return; const held = Object.keys(B.held)[0]; if (held !== undefined) return B.held[held].track ? loopWipe(+held) : clearFx();
+  if (!B.on) return; if (B.pick) return setLayer(B.back); const held = Object.keys(B.held)[0]; if (held !== undefined) return B.held[held].track ? loopWipe(+held) : clearFx();
   if (L.rec) { B.press = 0; return finishTake(); }
   const now = performance.now(), n = rack().length;
-  if (now - B.press < 350) { B.press = 0; B.cur = (B.cur + n - 1) % n; return setLayer(B.layer === 'pads' ? 'tracks' : 'pads'); }
+  if (now - B.press < 350) { B.press = 0; B.cur = (B.cur + n - 1) % n; return openPick(); }
   B.press = now; B.cur = (B.cur + 1) % n; paintKnob();
 }
 function clearFx() { for (const f of B.setup.fx) if (amounts()[f.id]) setAmount(f.id, 0); paintKnob(); toast('效果全关了'); }
@@ -147,10 +151,7 @@ function toggleDemo() { if (B.demo) stopDemo(); else startRhythm('beat'); }
 function startRhythm(kind) {
   stopDemo(); const kit = SOUNDS.KITS.find(k => k.id === B.setup.kit) || SOUNDS.KITS[0], e = B.engine, now = e.ctx.currentTime;
   const d = B.demo = {kind, step: 0, at: now + .08, kit, len: 15 / B.setup.bpm};
-  if (L.master && !loopEmpty()) { // join the loops, on their exact length
-    const long = L.master.len / e.ctx.sampleRate, start = L.master.start / e.ctx.sampleRate; d.len = long / (16 * Math.max(1, Math.round(long * B.setup.bpm / 240)));
-    d.step = Math.ceil((now + .05 - start) / d.len); d.at = start + d.step * d.len;
-  } else e.pads.restartPump(d.at);
+  const g = grid(true); if (g) { d.len = g.bar / 16; d.step = Math.ceil((now + .05 - g.start) / d.len); d.at = g.start + d.step * d.len; } // join what is playing else e.pads.restartPump(d.at);
   d.timer = setInterval(() => {
     while (d.at < e.ctx.currentTime + .14) {
       const len = d.len, late = d.step % 2 ? len * (kit.id === 'street' || kit.id === 'night' ? .16 : 0) : 0, side = !loopEmpty() || !!L.rec, wait = t => (t - e.ctx.currentTime) * 1000;
@@ -168,7 +169,7 @@ function startRhythm(kind) {
 function stopDemo() { if (!B.demo) return; clearInterval(B.demo.timer); B.demo = null; $$('#beatSteps i').forEach(s => s.classList.remove('on')); paintDemo(); }
 function paintDemo() { const b = $('#beatDemo'); if (b) { b.textContent = B.demo ? '停' : '放一段节奏'; b.classList.toggle('on', !!B.demo); } paintLoops(); }
 function setTempo(v, quiet) {
-  if (!loopEmpty() || L.rec) { if (!quiet) toast('有轨道在，速度先锁住。全部清空后才能改', true); const b = $('#beatBpm'); if (b) b.value = Math.round(B.setup.bpm); return; }
+  if (!loopEmpty() || L.rec || WAYS.easy.busy()) { if (!quiet) toast(loopEmpty() ? '正在放着，速度先锁住。全部停止后才能改' : '有轨道在，速度先锁住。全部清空后才能改', true); const b = $('#beatBpm'); if (b) b.value = Math.round(B.setup.bpm); return; }
   B.setup.bpm = Math.max(50, Math.min(200, v || 92)); B.engine.setBpm(B.setup.bpm); if (B.demo) B.demo.len = 15 / B.setup.bpm; const b = $('#beatBpm'); if (b) b.value = Math.round(B.setup.bpm); saveBeats();
 }
 
@@ -182,7 +183,19 @@ const clock = () => B.engine.ctx.currentTime;
 function onLoopState(m) { m.tracks.forEach((s, i) => Object.assign(L.tracks[i], s)); L.master = m.master; const r = L.rec; if (r && r.auto && r.sent && clock() > r.end - .1 && L.tracks[r.i].state === 'play') sungTake(); paintLoops(); }
 const buffers = frames => [new Float32Array(frames), new Float32Array(frames)];
 
-function setLayer(layer) { B.layer = layer; renderGrid(); paintKnob(); }
+function setLayer(layer) { const was = B.layer; B.pick = false; B.layer = layer; if (layer !== was) B.back = was; renderGrid(); if (B.tab === 'pads' || WAYS[layer].tabs) renderBeatsRight(); }
+/* Double press: the eight keys choose the way to play for a moment. */
+function openPick() { B.pick = true; renderGrid(); }
+function pickWay(i) {
+  const way = Object.keys(WAYS)[i]; if (i === 7) { B.pick = false; stopEverything(); renderGrid(); return; } if (!way) return;
+  if (L.rec) dropTake(); if (way === B.layer) { B.pick = false; renderGrid(); } else { B.setup.way = way; saveBeats(); setLayer(way); }
+}
+/* The bars everything keeps to, in seconds of the audio clock; null when nothing plays. */
+function grid(notDemo) {
+  const rate = B.engine.ctx.sampleRate;
+  if (L.master && !loopEmpty()) { const long = L.master.len / rate; return {start: L.master.start / rate, bar: long / Math.max(1, Math.round(long * B.setup.bpm / 240))}; }
+  if (WAYS.easy.busy()) return WAYS.easy.grid(); const d = B.demo; return d && !notDemo ? {start: d.at - (d.step % 16) * d.len, bar: 16 * d.len} : null;
+}
 
 function startTake(i) {
   const e = B.engine, t = L.tracks[i], kind = t.state === 'empty' ? 'rec' : 'dub', first = kind === 'rec' && loopEmpty(), steady = first && B.setup.rhythm !== 'off';
@@ -191,7 +204,7 @@ function startTake(i) {
   const r = L.rec = {i, kind, first, steady, hits: [], sent: false, at: 0}; L.cur = i;
   if (L.mic.on) { // the length is fixed beforehand and the take closes by itself: no knob to be heard
     const rate = e.ctx.sampleRate, bar = 240 / B.setup.bpm, want = B.setup.mic.bars * bar; let at, len; Object.assign(r, {auto: true, steady: first, peak: 0});
-    if (first) { if (!B.demo) startRhythm(B.setup.rhythm === 'beat' ? 'beat' : 'click'), at = B.demo.at + 16 * B.demo.len; else at = nextBar(); at = e.frame(at); len = e.frame(want); }
+    if (first) { const g = !B.demo && grid(true); if (g) at = g.start + Math.ceil((clock() + .4 - g.start) / g.bar) * g.bar; else if (!B.demo) startRhythm(B.setup.rhythm === 'beat' ? 'beat' : 'click'), at = B.demo.at + 16 * B.demo.len; else at = nextBar(); at = e.frame(at); len = e.frame(want); }
     else {
       const M = L.master.len; len = kind === 'dub' ? t.len : Math.max(1, Math.min(Math.floor(60 * rate / M), Math.ceil(want * rate / M - .01))) * M;
       const from = kind === 'dub' ? t.anchor : L.master.start, step = kind === 'dub' ? t.len : M; at = from + Math.ceil((e.frame(clock() + .5) - from) / step) * step;
@@ -199,7 +212,8 @@ function startTake(i) {
     r.at = at / rate; r.end = (at + len) / rate; r.sent = true; const mic = e.frame(micDelay() / 1000), nudge = first ? 0 : e.frame(B.setup.nudge / 1000);
     e.loop({do: kind, i, at, len, mic, nudge, first, buf: buffers(kind === 'dub' ? len : len + e.frame(.5))});
   } else if (steady) {
-    if (!B.demo) { startRhythm(B.setup.rhythm); r.at = B.demo.at + 16 * B.demo.len; } // one bar to count in
+    const g = !B.demo && grid(true); if (g) { r.at = g.start + Math.ceil((clock() + .4 - g.start) / g.bar) * g.bar; r.click = false; } // something plays already: the next bar
+    else if (!B.demo) { startRhythm(B.setup.rhythm); r.at = B.demo.at + 16 * B.demo.len; } // one bar to count in
     else r.at = nextBar();
     sendTake();
   }
@@ -242,7 +256,13 @@ function tapTrack(i) {
   paintKnob();
 }
 function stopTrack(i) { L.cur = i; B.engine.loop({do: 'stop', i}); }
-function toggleAll() { const on = L.tracks.some(t => t.state === 'play'); if (on) stopDemo(); B.engine.loop({do: on ? 'stop' : 'play'}); }
+const sounding = () => !!B.demo || !!L.rec || Object.keys(B.loops).length > 0 || WAYS.easy.busy() || L.tracks.some(t => t.state === 'play' || t.state === 'dub');
+/* One press and it is quiet: tracks, rhythm, looping pads, echoes. A take in progress is thrown away. */
+function stopEverything() {
+  if (!B.on || !B.engine || L.mic.busy) return; if (L.rec) dropTake(); stopDemo();
+  const loops = Object.keys(B.loops); B.loops = {}; if (B.layer === 'pads') loops.forEach(i => light(i, false)); for (const w of Object.values(WAYS)) if (w.stop) w.stop(); B.engine.silence(); paintLoops();
+}
+function toggleAll() { if (sounding()) stopEverything(); else B.engine.loop({do: 'play'}); }
 function undoLast() {
   if (L.rec) return dropTake(); if (!L.last.length) return toast('还没有能撤的'); const t = L.tracks[L.last[0]], back = t.gone || t.layer && !t.layerOn;
   L.last.forEach(i => B.engine.loop({do: 'undo', i})); toast(back ? '恢复了' : t.layer ? '撤掉了刚叠的' : '撤掉了这一轨');
@@ -266,7 +286,7 @@ function loopTurn(i, dir) {
   else if (i === 7) { B.setup.vol = Math.max(0, Math.min(100, B.setup.vol + dir * 3)); const s = $('#beatVol'); if (s) s.value = B.setup.vol; setVolume(); saveBeats(); }
 }
 function loopWipe(i) { B.held[i].used = true; if (i === 7) toggleMic(); else if (i < 5) clearTracks([i]); else if (i === 5) clearTracks([0, 1, 2, 3, 4]); }
-function leaveLoops() { if (L.rec) dropTake(); micOff(); if (B.engine) { if (L.out) B.engine.n.tap.port.postMessage({do: 'untap'}); B.engine.loop({do: 'stop'}); } B.layer = 'pads'; }
+function leaveLoops() { if (L.rec) dropTake(); micOff(); if (B.engine) { if (L.out) B.engine.n.tap.port.postMessage({do: 'untap'}); B.engine.loop({do: 'stop'}); } for (const w of Object.values(WAYS)) if (w.stop) w.stop(); }
 
 /* What each track is doing, in words and as a bar. */
 const TRACK_SAY = {empty: '空', play: '在播', dub: '在叠', stop: '停着', rec: '在录'};
@@ -282,11 +302,12 @@ function paintLoops() {
     const v = el.querySelector('.tn'); if (v) v.textContent = t.vol === 100 ? '' : t.vol; el.style.setProperty('--p', trackAt(t).toFixed(3));
   }
   const r = $('#beatPads [data-fn="6"] em'); if (r) r.textContent = B.demo ? (B.demo.kind === 'click' ? '节拍器开着' : '鼓点开着') : '关着';
-  const a = $('#beatPads [data-fn="7"] em'); if (a) a.textContent = `${L.tracks.some(t => t.state === 'play') ? '全停' : '全播'} · 麦${L.mic.on ? '开' : '关'}`;
+  const a = $('#beatPads [data-fn="7"] em'); if (a) a.textContent = `${sounding() ? '全停' : '全播'} · 麦${L.mic.on ? '开' : '关'}`;
   const u = $('#beatPads [data-fn="5"] em'); if (u) { const t = L.tracks[L.last[0]]; u.textContent = !t ? '还没有' : t.gone || t.layer && !t.layerOn ? '再点恢复' : `轨道 ${t.i + 1}`; }
   const mb = $('#micBtn'); if (mb) { mb.dataset.state = L.mic.on ? 'on' : 'empty'; mb.querySelector('em').textContent = L.mic.busy ? '…' : L.mic.on ? '开' : '关'; mb.style.setProperty('--p', Math.min(1, L.mic.level * 1.3).toFixed(3)); }
   const ml = $('#micLevel'); if (ml) { ml.style.setProperty('--p', Math.min(1, L.mic.level * 1.3).toFixed(3)); ml.dataset.hot = L.mic.level > .97 ? 1 : ''; }
-  const o = $('#outLive'); if (o) o.textContent = L.out ? (L.out.frames ? '正在录这一圈…' : `停下并保存 · ${Math.max(0, Math.floor(clock() - L.out.t))} 秒`) : '录现场';
+  for (const [id, idle] of [['#outLive', '录现场'], ['#beatRec', '录下来']]) { const o = $(id); if (o) { o.textContent = L.out ? (L.out.frames ? '正在录这一圈…' : `停下并保存 · ${Math.max(0, Math.floor(clock() - L.out.t))} 秒`) : idle; o.classList.toggle('on', !!L.out); } }
+  if (!B.pick && WAYS[B.layer].paint) WAYS[B.layer].paint();
 }
 setInterval(() => { if (!B.on) return; readLevel(); const r = L.rec; if (r && r.auto && clock() > r.end + .4) sungTake(); if (r && !r.auto && r.sent && r.kind === 'rec' && clock() - r.at > TAKE_MAX - (L.master && !r.first ? L.master.len / B.engine.ctx.sampleRate : 0)) { toast('一轨最长一分钟，先收住了'); finishTake(); } paintLoops(); }, 60);
 
@@ -367,17 +388,20 @@ function kitName() { const k = [...SOUNDS.KITS, ...B.setup.mine].find(x => x.id 
 
 function renderBeats() {
   const s = B.setup;
-  fill('#playL', `<div class="sp" data-splat="#FF7EB6|14|82|80|120"></div><h2 data-drip="#D8FF3E|3|20">BEATS<span class="cn">${esc(kitName())}</span></h2>
+  fill('#playL', `<div class="sp" data-splat="#FF7EB6|14|86|89|110"></div><h2 data-drip="#D8FF3E|3|20">BEATS<span class="cn" id="wayCn"></span></h2>
+    <div id="ways">${Object.entries(WAYS).map(([id, w], i) => `<button data-way="${id}"><i>${i + 1}</i>${w.name}</button>`).join('')}</div>
     <div id="beatPads"></div>
-    <div id="loopStrip"><span class="mini" id="layerSeg"><button data-layer="pads">鼓垫</button><button data-layer="tracks">五轨</button></span>${L.tracks.map(t => `<button class="lt" data-track="${t.i}" title="轨道 ${t.i + 1}"><b>${t.i + 1}</b><em></em></button>`).join('')}<button class="lt" id="micBtn" title="麦克风"><b>麦</b><em></em></button></div>
+    <div id="wayBox"></div>
+    <div id="loopStrip">${L.tracks.map(t => `<button class="lt" data-track="${t.i}" title="轨道 ${t.i + 1}"><b>${t.i + 1}</b><em></em></button>`).join('')}<button class="lt" id="micBtn" title="麦克风"><b>麦</b><em></em></button></div>
     <div id="beatSteps">${'<i></i>'.repeat(16)}</div>
-    <div class="row"><button class="btn acid sm" id="beatDemo"></button><label>速度 <input class="inp" id="beatBpm" type="number" min="50" max="200" value="${Math.round(s.bpm)}"></label><button class="btn sm lite" id="beatTap">跟着点</button>
+    <div class="row"><button class="btn acid sm" id="beatDemo"></button><button class="btn sm" id="beatStop" title="电脑键盘按 Esc 也行">全部停止</button><button class="btn sm lite" id="beatRec" title="把听到的存成 WAV">录下来</button><label class="tempo">速度 <input class="inp" id="beatBpm" type="number" min="50" max="200" value="${Math.round(s.bpm)}"></label><button class="btn sm lite tempo" id="beatTap">跟着点</button>
       <label>音量 <input type="range" id="beatVol" min="0" max="100" value="${s.vol}"></label></div>
     <p id="beatStatus"></p>`);
   renderGrid(); const pads = $('#beatPads');
-  $('#loopStrip').onclick = e => { const b = e.target.closest('[data-layer],[data-track],#micBtn'); if (!b) return; if (b.id) toggleMic(); else if (b.dataset.layer) { if (L.rec) dropTake(); setLayer(b.dataset.layer); } else tapTrack(+b.dataset.track); };
+  $('#loopStrip').onclick = e => { const b = e.target.closest('[data-track],#micBtn'); if (!b) return; if (b.id) toggleMic(); else tapTrack(+b.dataset.track); };
+  $('#ways').onclick = e => { const b = e.target.closest('[data-way]'); if (b) pickWay(Object.keys(WAYS).indexOf(b.dataset.way)); }; $('#beatRec').onclick = () => startOut(false);
   pads.onpointerdown = e => { const b = e.target.closest('[data-pad]'); if (!b) return; e.preventDefault(); const i = +b.dataset.pad; padDown(i, 'mouse'); const up = () => { padUp(i); removeEventListener('pointerup', up); removeEventListener('pointercancel', up); }; addEventListener('pointerup', up); addEventListener('pointercancel', up); };
-  $('#beatDemo').onclick = toggleDemo;
+  $('#beatDemo').onclick = toggleDemo; $('#beatStop').onclick = stopEverything;
   const bpm = v => setTempo(Math.round(v));
   $('#beatBpm').onchange = e => { bpm(+e.target.value); e.target.blur(); };
   let taps = []; $('#beatTap').onclick = () => { const t = performance.now(); if (taps.length && t - taps[taps.length - 1] > 1500) taps = []; taps.push(t); taps = taps.slice(-6); if (taps.length > 2) bpm(60000 * (taps.length - 1) / (t - taps[0])); };
@@ -385,16 +409,20 @@ function renderBeats() {
   paintDemo(); paintStatus(); renderBeatsRight();
 }
 function renderGrid() {
-  const g = $('#beatPads'); if (!g) return; g.classList.toggle('tracks', B.layer === 'tracks'); const cell = (i, attr, name, more) => `<button class="bp" data-pad="${i}" ${attr}><span class="n">${i + 1}</span><span class="k">${PC_KEYS[i].toUpperCase()}</span><b>${name}</b>${more}</button>`;
-  g.innerHTML = B.layer === 'pads' ? B.setup.pads.map((p, i) => cell(i, '', esc(soundName(p.snd)), `<span class="tn">${tuneText(p.tune)}</span>`)).join('')
+  const g = $('#beatPads'); if (!g) return; const cell = (i, attr, name, more) => `<button class="bp" data-pad="${i}" ${attr}><span class="n">${i + 1}</span><span class="k">${PC_KEYS[i].toUpperCase()}</span><b>${name}</b>${more}</button>`;
+  const way = WAYS[B.layer]; $('#playL').dataset.layer = B.layer; $$('#playTabs button').forEach(b => { b.hidden = !!way.tabs && !way.tabs.includes(b.dataset.b); }); g.classList.toggle('tracks', B.pick || B.layer !== 'pads'); g.classList.toggle('pick', B.pick); $('#wayCn').textContent = way.title ? way.title() : kitName();
+  const box = $('#wayBox'); if (way.box) way.box(box); else box.innerHTML = '';
+  if (B.pick) g.innerHTML = [...Object.values(WAYS).map(w => [w.name, w.about]), ...Array(7 - Object.keys(WAYS).length).fill(['', '']), ['全部停止', '']].map(([a, b], i) => cell(i, a ? 'data-state="pick"' : '', a, `<em>${b}</em>`)).join('');
+  else if (way.cells) g.innerHTML = way.cells().map((c, i) => cell(i, `data-state="${c.state || ''}"`, esc(c.name), `<em>${esc(c.say || '')}</em>`)).join('');
+  else g.innerHTML = B.layer === 'pads' ? B.setup.pads.map((p, i) => cell(i, '', esc(soundName(p.snd)), `<span class="tn">${tuneText(p.tune)}</span>`)).join('')
     : [...L.tracks.map(t => cell(t.i, `data-track="${t.i}"`, `轨道 ${t.i + 1}`, '<em></em><span class="tn"></span>')), ...['撤销', '节奏', '总开关'].map((x, k) => cell(5 + k, `data-fn="${5 + k}"`, x, '<em></em>'))].join('');
-  if (B.layer === 'pads') for (const i in B.loops) light(i, true); $$('#layerSeg button').forEach(b => b.classList.toggle('on', b.dataset.layer === B.layer)); markSel(); paintLoops(); paintStatus();
+  if (B.layer === 'pads') for (const i in B.loops) light(i, true); $$('#ways button').forEach(b => b.classList.toggle('on', b.dataset.way === B.layer)); markSel(); paintLoops(); paintStatus();
 }
 function paintStatus() {
   const el = $('#beatStatus'); if (!el) return; const p = B.play;
-  const kb = p.keys === 'all' ? '键盘接上了：八个键打，旋钮调效果，按一下换效果。' : p.keys === 'pads' ? '键盘的八个键能打。旋钮要新固件才能直接用；现在把鼠标放在这个窗口上转它也行。' : esc(p.note || (B.busy ? '正在给键盘换键位…' : '插上 USB，键盘就能打。'));
-  const how = L.rec && L.rec.auto ? '数完拍就开始，录满自己接上。不满意<b>按一下旋钮</b>作废。' : L.rec ? '打吧。打完<b>按一下旋钮</b>收住。' : B.layer === 'tracks' ? '点一条轨就开始录，八个键自动变回鼓垫。按住半秒松手是停，按住再转是音量，按住再按旋钮是清空。按住 8 再按旋钮，开关麦克风。' : '双击旋钮换到五轨。';
-  el.innerHTML = `${how}<br>${kb} 电脑键盘也能玩：1234 QWER、← →、空格就是旋钮。<br><span id="beatLate"></span>`; paintLatency();
+  const kb = p.keys === 'all' ? '键盘接上了。转旋钮调效果，按一下换效果，双击换玩法。' : p.keys === 'pads' ? '键盘的八个键能打。旋钮要新固件才能直接用；现在把鼠标放在这个窗口上转它也行。' : esc(p.note || (B.busy ? '正在给键盘换键位…' : '插上 USB，键盘就能打。'));
+  const how = B.pick ? '按一个键选玩法，再按一下旋钮回去。<b>键 8 全部停止。</b>' : WAYS[B.layer].how ? WAYS[B.layer].how() : L.rec && L.rec.auto ? '数完拍就开始，录满自己接上。不满意<b>按一下旋钮</b>作废。' : L.rec ? '打吧。打完<b>按一下旋钮</b>收住。' : B.layer === 'tracks' ? '点一条轨就开始录，八个键自动变回鼓垫。按住半秒松手是停，按住再转是音量，按住再按旋钮是清空。按住 8 再按旋钮，开关麦克风。' : '八个键就是八个鼓。双击旋钮换玩法。';
+  el.innerHTML = `${how}<br>${kb} 电脑键盘：1234 QWER 是键，← → 空格是旋钮，Esc 全停。<br><span id="beatLate"></span>`; paintLatency();
 }
 function paintLatency() {
   const el = $('#beatLate'), c = B.engine && B.engine.ctx; if (!el || !c) return; const out = Math.round(((c.baseLatency || 0) + (c.outputLatency || 0)) * 1000), way = B.transit === null ? '' : `，按键传过来 ${Math.round(B.transit)} 毫秒`;
@@ -402,15 +430,15 @@ function paintLatency() {
 }
 
 function renderBeatsRight() {
-  $$('#playTabs button').forEach(b => b.classList.toggle('on', b.dataset.b === B.tab));
-  if (B.cut) return; ({pads: renderKnob, sounds: renderSoundLib, fx: renderFxLib, loop: renderMixer, mic: renderMic})[B.tab]();
+  const only = WAYS[B.layer].tabs; if (only && !only.includes(B.tab)) B.tab = 'pads'; $$('#playTabs button').forEach(b => b.classList.toggle('on', b.dataset.b === B.tab));
+  if (B.cut) return; if (B.tab === 'pads' && WAYS[B.layer].right) return WAYS[B.layer].right(); ({pads: renderKnob, sounds: renderSoundLib, fx: renderFxLib, loop: renderMixer, mic: renderMic})[B.tab]();
 }
 function renderKnob() {
   fill('#playR', `<div class="fxtag" id="fxTag"></div><div id="fxAbout"></div>
     <div id="bigKnob" tabindex="-1"><svg viewBox="0 0 220 220"><path id="ringBg" d="${arc(-1, 1)}"/><path id="ring"/></svg><div class="cap" id="knobCap"><i></i></div></div><div id="fxSay"></div>
     <div class="row" id="fxChips">${rack().map((f, i) => `<button class="fxc" data-i="${i}">${FX[f.id].tag}<small>${FX[f.id].cn}</small></button>`).join('')}</div>
     <div class="row" style="justify-content:center;margin-top:12px"><button class="btn sm" id="fxClear">效果全关</button></div>
-    <p class="tip">转旋钮调多少，按一下换下一个。按住一个垫子再转，调它的音高；按住垫子再按旋钮，效果全关。双击旋钮，在鼓垫和五轨之间换。</p>`);
+    <p class="tip">转旋钮调多少，按一下换下一个。按住一个垫子再转，调它的音高；按住垫子再按旋钮，效果全关。双击旋钮换玩法。</p>`);
   $('#fxChips').onclick = e => { const b = e.target.closest('[data-i]'); if (b) { B.cur = +b.dataset.i; paintKnob(); } };
   $('#fxClear').onclick = clearFx;
   const k = $('#bigKnob');
@@ -420,14 +448,14 @@ function renderKnob() {
 function arc(a, b) { const at = v => { const t = v * 135 * Math.PI / 180; return `${(110 + 98 * Math.sin(t)).toFixed(1)} ${(110 - 98 * Math.cos(t)).toFixed(1)}`; }; if (b < a) [a, b] = [b, a]; return `M${at(a)}A98 98 0 ${(b - a) * 135 > 180 ? 1 : 0} 1 ${at(b)}`; }
 function paintKnob() {
   const f = rack()[B.cur]; if (!f || !$('#bigKnob')) return; const m = FX[f.id], v = amounts()[f.id] || 0, pos = m.two ? v : v * 2 - 1;
-  $('#fxTag').innerHTML = `${m.tag}<span>${m.cn}</span>`; $('#fxAbout').textContent = `${B.layer === 'tracks' ? `轨道 ${L.cur + 1}` : '鼓垫'} · ${m.about}`;
+  $('#fxTag').innerHTML = `${m.tag}<span>${m.cn}</span>`; $('#fxAbout').textContent = `${B.layer === 'tracks' ? `轨道 ${L.cur + 1}` : B.layer === 'pads' ? '鼓垫' : WAYS[B.layer].name} · ${m.about}`;
   $('#ring').setAttribute('d', arc(m.two ? 0 : -1, pos === (m.two ? 0 : -1) ? pos + .004 : pos)); $('#knobCap').style.transform = `rotate(${pos * 135}deg)`;
   $('#fxSay').textContent = m.say ? m.say(v) : v ? Math.round(v * 100) : '原声';
   $$('#fxChips [data-i]').forEach((b, i) => { const g = rack()[i]; b.classList.toggle('on', i === B.cur); b.classList.toggle('live', !!amounts()[g.id]); });
 }
 
 function pickKit(kit) {
-  B.setup.kit = kit.id; B.setup.pads = kit.pads.map(p => ({...p})); if (loopEmpty() && !L.rec) B.setup.bpm = kit.bpm; for (const i in B.loops) { B.engine.end(B.loops[i]); } B.loops = {}; applySetup(); saveBeats(); renderBeats();
+  B.setup.kit = kit.id; B.setup.pads = kit.pads.map(p => ({...p})); if (loopEmpty() && !L.rec && !WAYS.easy.busy()) B.setup.bpm = kit.bpm; for (const i in B.loops) { B.engine.end(B.loops[i]); } B.loops = {}; applySetup(); saveBeats(); renderBeats();
   if (B.demo) startRhythm(B.demo.kind);
 }
 function editPad(change, hear) { const p = Object.assign(B.setup.pads[B.sel], change); if (B.loops[B.sel]) { B.engine.end(B.loops[B.sel]); delete B.loops[B.sel]; } saveBeats(); renderBeats(); prepare(p.snd).then(() => { if (hear && B.on && p.snd) B.engine.hit('try', {...p, mode: 'shot'}); }); }
@@ -510,6 +538,7 @@ function wireBeats() {
     if (i >= 0) { e.preventDefault(); if (!e.repeat) padDown(i, 'pc'); }
     else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); turn(e.key === 'ArrowRight' ? 1 : -1); }
     else if (e.key === ' ') { e.preventDefault(); if (!e.repeat) nextFx(); }
+    else if (e.key === 'Escape' && !e.repeat) stopEverything();
   });
   addEventListener('keyup', e => { const i = PC_KEYS.indexOf(e.key.toLowerCase()); if (B.on && i >= 0) padUp(i); });
   addEventListener('blur', () => { for (const i of Object.keys(B.held)) if (B.held[i].from !== 'kb') padUp(+i); });

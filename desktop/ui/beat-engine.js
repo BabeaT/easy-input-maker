@@ -10,7 +10,7 @@ const WORKLET = `registerProcessor('beat-fx', class extends AudioWorkletProcesso
   constructor() {
     super(); this.size = Math.ceil(sampleRate * 6); this.ring = [new Float32Array(this.size), new Float32Array(this.size)];
     this.mark = -1; this.next = []; this.loop = 0; this.on = 0; this.bits = 7; this.hold = [0, 0]; this.at = 0;
-    this.port.onmessage = e => { const m = e.data; if (m.mark !== undefined) { this.next.push(Math.round(m.mark * sampleRate)); this.next.sort((a, b) => a - b); if (this.next.length > 64) this.next.shift(); } if (m.loop !== undefined) this.loop = Math.round(m.loop * sampleRate); if (m.bits) this.bits = m.bits; };
+    this.port.onmessage = e => { const m = e.data; if (m.mark !== undefined) { this.next.push(Math.round(m.mark * sampleRate)); this.next.sort((a, b) => a - b); if (this.next.length > 64) this.next.shift(); } if (m.loop !== undefined) this.loop = Math.round(m.loop * sampleRate); if (m.bits) this.bits = m.bits; if (m.flush) { this.mark = -1; this.next = []; this.ring.forEach(r => r.fill(0)); this.hold = [0, 0]; } };
   }
   process(inputs, outputs, params) {
     const input = inputs[0], out = outputs[0], n = out[0].length, crush = params.crush[0], fade = 1 / (sampleRate * .004);
@@ -18,7 +18,10 @@ const WORKLET = `registerProcessor('beat-fx', class extends AudioWorkletProcesso
     for (let i = 0; i < n; i++) {
       const t = currentFrame + i, w = t % this.size;
       while (this.next.length && this.next[0] <= t) this.mark = this.next.shift();
-      const start = this.mark >= 0 && t - this.mark < this.size - this.loop * 2 ? this.mark : (this.mark = t);
+      // A slice too old to keep: take the next one where something is struck, never from silence or a fading tail.
+      if (this.mark >= 0 && t - this.mark >= this.size - this.loop * 2) this.mark = -1;
+      if (this.mark < 0 && input.length && Math.max(Math.abs(input[0][i]), Math.abs((input[1] || input[0])[i])) > .04) this.mark = t;
+      const start = this.mark < 0 ? t : this.mark;
       this.on = Math.max(0, Math.min(1, this.on + (this.loop ? fade : -fade)));
       const len = this.loop || this.last || 1; if (this.loop) this.last = this.loop;
       const phase = (t - start) % len, edge = t - start < len ? 1 : Math.min(1, phase / 96, (len - phase) / 96), r = (start + phase) % this.size;
@@ -69,6 +72,15 @@ class FxChain {
     n.pumpLfo = x.createBufferSource(); n.pumpLfo.buffer = this.host.pumpShape; n.pumpLfo.loop = true; n.pumpLfo.playbackRate.value = this.bpm / 60 / (this.opt.pump ? this.opt.pump.beat : 1); n.pumpLfo.connect(n.pumpDepth); n.pumpLfo.start(when);
   }
 
+  /* Forgets everything still ringing: the held slice, the echo, the room. Settings stay. */
+  flush() {
+    const x = this.ctx, n = this.n, echo = x.createDelay(4), space = new ConvolverNode(x, {buffer: this.host.hall(this.spaceSize), disableNormalization: true, channelCount: 2, channelCountMode: 'explicit'});
+    echo.delayTime.value = this.opt.echo ? this.opt.echo.beat * 60 / this.bpm : n.echo.delayTime.value;
+    for (const k of ['echoIn', 'echo', 'echoBack', 'spaceIn', 'space']) n[k].disconnect();
+    n.echo = echo; n.space = space; n.echoIn.connect(echo).connect(n.echoHp); n.echoBack.connect(echo); n.spaceIn.connect(space).connect(n.out);
+    n.work.port.postMessage({flush: true});
+  }
+
   option(id, opt = this.opt[id]) {
     if (!opt) return; this.opt[id] = opt; const n = this.n, beat = 60 / this.bpm;
     if (id === 'echo') { this.smooth(n.echo.delayTime, opt.beat * beat, .05); this.smooth(n.echoBack.gain, opt.fb); }
@@ -96,7 +108,7 @@ class FxChain {
 }
 
 class BeatEngine {
-  constructor(ctx) { this.ctx = ctx; this.voices = new Set(); this.buffers = new Map(); this.halls = {}; this.bpm = 92; this.onloop = () => {}; this.onwav = () => {}; }
+  constructor(ctx) { this.ctx = ctx; this.voices = new Set(); this.buffers = new Map(); this.halls = {}; this.racks = {}; this.bpm = 92; this.onloop = () => {}; this.onwav = () => {}; }
 
   async build() {
     const x = this.ctx, g = v => { const n = x.createGain(); n.gain.value = v; return n; };
@@ -112,7 +124,7 @@ class BeatEngine {
     const url = URL.createObjectURL(new Blob([WORKLET, LoopCore.toString(), MixTap.toString(), Gate.toString(), glue].map(s => s + '\n'), {type: 'text/javascript'}));
     await x.audioWorklet.addModule(url); URL.revokeObjectURL(url);
     const n = this.n = {}; n.mix = g(1); n.vol = g(.85); n.clip = x.createWaveShaper(); n.clip.curve = this.curve(v => Math.abs(v) < .7 ? v : Math.sign(v) * (.7 + .28 * Math.tanh((Math.abs(v) - .7) / .28)));
-    n.quarter = g(.25); n.mix.connect(n.vol).connect(n.quarter).connect(n.clip).connect(x.destination); n.click = g(.5); n.click.connect(x.destination); n.side = g(1); n.side.connect(n.mix);
+    n.quarter = g(.25); n.live = g(1); n.mix.connect(n.live).connect(n.vol).connect(n.quarter).connect(n.clip).connect(x.destination); n.click = g(.5); n.click.connect(x.destination); n.side = g(1); n.side.connect(n.mix);
     n.looper = new AudioWorkletNode(x, 'looper', {numberOfInputs: 2, numberOfOutputs: 5, outputChannelCount: [2, 2, 2, 2, 2], channelCount: 2, channelCountMode: 'explicit'});
     n.looper.port.onmessage = e => this.onloop(e.data);
     // Its own node: hung on the looper it would close a circle, and those are silent.
@@ -152,7 +164,12 @@ class BeatEngine {
     const t = this.tracks[i]; if (t.fx) return t; t.fx = new FxChain(this, t.fader); t.fx.setBpm(this.bpm); for (const id in this.pads.opt) t.fx.option(id, this.pads.opt[id]);
     t.fx.onTape = v => this.loop({do: 'speed', i, to: 1 + v}); this.n.looper.connect(t.fx.n.bus, i); return t;
   }
-  chains() { return [this.pads, ...this.tracks.map(t => t.fx).filter(Boolean)]; }
+  /* Effects for the phrases of 简单玩法 and for the song, made when first used. */
+  rack(name) {
+    const r = this.racks[name]; if (r) return r; const level = this.ctx.createGain(); level.connect(this.n.mix);
+    const c = this.racks[name] = new FxChain(this, level); c.level = level; c.setBpm(this.bpm); for (const id in this.pads.opt) c.option(id, this.pads.opt[id]); return c;
+  }
+  chains() { return [this.pads, ...Object.values(this.racks), ...this.tracks.map(t => t.fx).filter(Boolean)]; }
   setBpm(bpm) { this.bpm = bpm; this.chains().forEach(c => c.setBpm(bpm)); }
   option(id, opt) { this.chains().forEach(c => c.option(id, opt)); }
   set(id, v) { this.pads.set(id, v); }
@@ -190,5 +207,11 @@ class BeatEngine {
   }
   retune(v, tune) { const r = 2 ** (tune / 12); this.smooth(v.src.playbackRate, r, .005); this.smooth(v.by.gain, r, .005); }
   end(v, when = 0, tau = .02) { const at = Math.max(when, this.ctx.currentTime); v.gain.gain.setTargetAtTime(0, at, tau); try { v.src.stop(at + tau * 6); } catch (e) { /* already over */ } }
-  stopAll() { for (const v of this.voices) this.end(v); }
+  /* Everything quiet now, tails and scheduled clicks included. What was recorded stays. */
+  silence() {
+    const x = this.ctx, n = this.n; this.loop({do: 'stop'}); for (const v of this.voices) this.end(v, 0, .005);
+    const loud = n.click.gain.value; n.click.disconnect(); n.click = x.createGain(); n.click.gain.value = loud; n.click.connect(x.destination);
+    if (this.quiet) return; const level = n.live.gain; level.cancelScheduledValues(x.currentTime); level.setTargetAtTime(0, x.currentTime, .004);
+    this.quiet = setTimeout(() => { this.quiet = 0; this.chains().forEach(c => c.flush()); level.setTargetAtTime(1, x.currentTime + .01, .002); }, 120);
+  }
 }
