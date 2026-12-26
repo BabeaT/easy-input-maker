@@ -16,10 +16,12 @@ inline constexpr std::uint8_t kStatusHidProtocolVersion = 1;
 inline constexpr std::uint8_t kStatusRequestFlagsNone = 0;
 inline constexpr std::uint8_t kStatusRequestFlagFresh = 0x01;
 inline constexpr std::uint8_t kStatusRequestFlagExportConfig = 0x02;
-inline constexpr std::uint8_t kStatusRequestKnownFlags = 0x03;
+inline constexpr std::uint8_t kStatusRequestFlagLinkTrace = 0x04;
+inline constexpr std::uint8_t kStatusRequestKnownFlags = 0x07;
 
 inline constexpr std::uint8_t kStatusResponseCommandKind = 0x04;
 inline constexpr std::uint8_t kUsbConfigExportKind = 0x06;
+inline constexpr std::uint8_t kLinkTraceKind = 0x07;
 inline constexpr std::size_t kUsbConfigExportMaxLen = 2049;
 inline constexpr std::size_t kStatusAppCommandPayloadLen = 63;
 inline constexpr std::size_t kStatusAppCommandHeaderLen = 4;

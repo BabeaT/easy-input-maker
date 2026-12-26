@@ -1,5 +1,6 @@
 #include "platform/ble_hid.h"
 #include "platform/ble_voice.h"
+#include "platform/link_trace.h"
 #include "keyboard/voice_backlog.h"
 #include "keyboard/voice_frame.h"
 
@@ -609,13 +610,40 @@ ai_keyboard::VoiceBacklog voice_backlog;
 // 6 s of 10 ms packets: the longest pre-roll plus several seconds of radio
 // congestion.
 constexpr std::size_t kVoiceBacklogPackets = 600;
-// Audio must never take the last host buffers: the reply to the desktop's
-// heartbeat, HID reports and pairing traffic need them.
-constexpr int kVoiceReservedMbufs = 4;
 constexpr int kVoicePacketsPerPump = 8;
 
 std::uint32_t voice_now_ms() {
   return static_cast<std::uint32_t>(esp_timer_get_time() / 1000);
+}
+
+// Numbers of the running recording for the link trace. A healthy recording
+// adds one line per 30 s, a congested one a line per 5 s.
+struct VoiceStats {
+  bool active = false;
+  std::uint32_t sent = 0;
+  std::uint32_t refused = 0;
+  std::uint32_t fewest_free = 0xFF;
+  std::uint32_t since_ms = 0;
+};
+VoiceStats voice_stats;  // host task only
+std::uint32_t voice_lapses_traced = 0;
+
+void report_voice(std::size_t waiting, bool force) {
+  const auto now = voice_now_ms();
+  const bool trouble = voice_stats.refused != 0;
+  if (!force && now - voice_stats.since_ms < (trouble ? 5000U : 30000U)) return;
+  trace_link(ai_keyboard::LinkEvent::VoiceFlow, voice_stats.fewest_free,
+             voice_stats.sent);
+  if (trouble)
+    trace_link(ai_keyboard::LinkEvent::VoiceWaiting, voice_stats.refused, waiting);
+  voice_stats = {true, 0, 0, 0xFF, now};
+}
+
+void end_voice_stats(ai_keyboard::LinkVoiceEnd why) {
+  if (!voice_stats.active) return;
+  report_voice(0, true);
+  voice_stats = {};
+  trace_link(ai_keyboard::LinkEvent::VoiceStop, static_cast<std::uint32_t>(why));
 }
 
 void cancel_voice(std::uint16_t conn) {
@@ -626,14 +654,27 @@ void cancel_voice(std::uint16_t conn) {
   }
   voice_subscriber_present.store(present);
   portENTER_CRITICAL(&voice_mux);
-  if (voice_owner.conn_handle == conn || !present) voice_backlog.cancel();
+  const bool ended = voice_owner.conn_handle == conn || !present;
+  if (ended) voice_backlog.cancel();
   portEXIT_CRITICAL(&voice_mux);
+  if (ended) end_voice_stats(ai_keyboard::LinkVoiceEnd::LinkLost);
 }
 
 bool secure_owner(std::uint16_t conn) {
   ble_gap_conn_desc link{};
   return !ble_gap_conn_find(conn, &link) && link.sec_state.encrypted &&
          link.sec_state.bonded && ble_att_mtu(conn) >= 92;
+}
+
+// The microphone task may notice the missing heartbeat first, so the backlog
+// counts it and the host task reports it.
+void trace_voice_lapse() {
+  portENTER_CRITICAL(&voice_mux);
+  const auto lapses = voice_backlog.lapses();
+  portEXIT_CRITICAL(&voice_mux);
+  if (lapses == voice_lapses_traced) return;
+  voice_lapses_traced = lapses;
+  end_voice_stats(ai_keyboard::LinkVoiceEnd::NoHeartbeat);
 }
 
 void transmit_voice(ble_npl_event*) {
@@ -646,7 +687,9 @@ void transmit_voice(ble_npl_event*) {
     epoch = voice_backlog.epoch(voice_now_ms());
     token = voice_backlog.token();
     const bool available = epoch != 0 && voice_backlog.front(&packet);
+    const auto waiting = voice_backlog.size();
     portEXIT_CRITICAL(&voice_mux);
+    trace_voice_lapse();
     if (!available) return;
     if (!s_transport || !(s_transport->connection_identity() == voice_owner) ||
         !secure_owner(conn)) {
@@ -656,10 +699,27 @@ void transmit_voice(ble_npl_event*) {
       return;
     }
     // Congested: keep the packet. The next 20 ms capture block retries.
-    if (os_msys_num_free() <= kVoiceReservedMbufs) return;
     for (int j=0; j<4; ++j) packet[j] = token >> (8*j);
     auto* buf = ble_hs_mbuf_from_flat(packet.data(), packet.size());
-    if (!buf || ble_gatts_notify_custom(conn, voice_handle, buf)) return;
+    if (!buf) {
+      ++voice_stats.refused;
+      return;
+    }
+    if (voice_stats.active) report_voice(waiting, false);
+    // Ask the pool this buffer came from. os_msys_num_free() adds up all pools,
+    // but small packets and replies never borrow from the large-block pool.
+    const unsigned free_buffers = buf->om_omp->omp_pool->mp_num_free;
+    voice_stats.fewest_free = std::min<std::uint32_t>(voice_stats.fewest_free, free_buffers);
+    if (!ai_keyboard::voice_may_send(free_buffers)) {
+      ++voice_stats.refused;
+      os_mbuf_free_chain(buf);
+      return;
+    }
+    if (ble_gatts_notify_custom(conn, voice_handle, buf)) {
+      ++voice_stats.refused;
+      return;
+    }
+    ++voice_stats.sent;
     portENTER_CRITICAL(&voice_mux);
     // The producer may have dropped the oldest packet meanwhile, but only
     // when the buffer was full; losing one more then is harmless.
@@ -697,6 +757,15 @@ int voice_control(std::uint16_t conn, std::uint16_t attr,
     else if (cmd[0] == 2) ok = voice_backlog.renew(id, now);
   }
   portEXIT_CRITICAL(&voice_mux);
+  trace_voice_lapse();
+  if (!ok) {
+    trace_link(ai_keyboard::LinkEvent::VoiceRefused, cmd[0]);
+  } else if (cmd[0] == 1 || cmd[0] == 3) {
+    trace_link(ai_keyboard::LinkEvent::VoiceStart, cmd[0] == 3 ? 1 : 0);
+    voice_stats = {true, 0, 0, 0xFF, now};
+  } else if (cmd[0] == 0) {
+    end_voice_stats(ai_keyboard::LinkVoiceEnd::Desktop);
+  }
   return ok ? 0 : BLE_ATT_ERR_UNLIKELY;
 }
 
@@ -833,12 +902,24 @@ void log_connection_desc(const char* phase, std::uint16_t conn_handle) {
            static_cast<unsigned>(desc.sec_state.key_size));
 }
 
+void trace_connection_interval(std::uint16_t conn_handle, int status) {
+  ble_gap_conn_desc desc = {};
+  if (ble_gap_conn_find(conn_handle, &desc) == 0)
+    trace_link(ai_keyboard::LinkEvent::Parameters,
+               static_cast<std::uint32_t>(status), desc.conn_itvl);
+}
+
 }  // namespace
 
 std::uint32_t voice_epoch() {
   portENTER_CRITICAL(&voice_mux);
+  const auto lapses = voice_backlog.lapses();
   const auto epoch = voice_backlog.epoch(voice_now_ms());
+  const bool lapsed = voice_backlog.lapses() != lapses;
   portEXIT_CRITICAL(&voice_mux);
+  // No more audio will wake the host task, so let it report the end.
+  if (lapsed && !voice_event_pending.exchange(true))
+    ble_npl_eventq_put(nimble_port_get_dflt_eventq(), &voice_event);
   return epoch;
 }
 
@@ -2912,6 +2993,8 @@ int BleHidTransport::handle_gap_event(ble_gap_event* event) {
                gap_event_name(event->type),
                event->connect.status,
                static_cast<unsigned>(event->connect.conn_handle));
+      trace_link(ai_keyboard::LinkEvent::Connect, event->connect.status == 0,
+                 static_cast<std::uint32_t>(event->connect.status));
       if (event->connect.status == 0) {
         cancel_voice(event->connect.conn_handle);
         bool adapter_connected = false;
@@ -2957,6 +3040,8 @@ int BleHidTransport::handle_gap_event(ble_gap_event* event) {
     }
     case BLE_GAP_EVENT_DISCONNECT: {
       cancel_voice(event->disconnect.conn.conn_handle);
+      trace_link(ai_keyboard::LinkEvent::Disconnect, 0,
+                 static_cast<std::uint32_t>(event->disconnect.reason));
       ESP_LOGI(kTag,
                "GAP %s reason=%d conn_handle=%u",
                gap_event_name(event->type),
@@ -3008,6 +3093,8 @@ int BleHidTransport::handle_gap_event(ble_gap_event* event) {
                event->conn_update.status,
                static_cast<unsigned>(event->conn_update.conn_handle));
       log_connection_desc("conn_update", event->conn_update.conn_handle);
+      trace_connection_interval(event->conn_update.conn_handle,
+                                event->conn_update.status);
       bool updated_active_handle = false;
       portENTER_CRITICAL(&connection_power_mux_);
       if (event->conn_update.conn_handle == active_conn_handle_) {
@@ -3088,6 +3175,10 @@ int BleHidTransport::handle_gap_event(ble_gap_event* event) {
                event->enc_change.status,
                static_cast<unsigned>(event->enc_change.conn_handle));
       log_connection_desc("enc_change", event->enc_change.conn_handle);
+      trace_link(ai_keyboard::LinkEvent::Encryption,
+                 event->enc_change.status == 0,
+                 static_cast<std::uint32_t>(event->enc_change.status));
+      trace_connection_interval(event->enc_change.conn_handle, 0);
       portENTER_CRITICAL(&connection_power_mux_);
       const bool encrypted_active_handle =
           event->enc_change.conn_handle == active_conn_handle_;
@@ -3109,6 +3200,8 @@ int BleHidTransport::handle_gap_event(ble_gap_event* event) {
       if (event->subscribe.attr_handle == voice_handle) {
         const auto conn = event->subscribe.conn_handle;
         cancel_voice(conn);
+        trace_link(ai_keyboard::LinkEvent::VoiceSubscribe,
+                   event->subscribe.cur_notify);
         if (event->subscribe.cur_notify) {
           for (int i=0; i<CONFIG_BT_NIMBLE_MAX_CONNECTIONS; ++i) {
             if (!subscribed[i]) {

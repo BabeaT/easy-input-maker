@@ -937,7 +937,9 @@ void release_build_rejects_internal_ram_profile_drift() {
          std::string::npos);
   assert(cmake.find("CONFIG_BT_NIMBLE_HOST_TASK_STACK_SIZE EQUAL 4096") !=
          std::string::npos);
-  assert(cmake.find("CONFIG_BT_NIMBLE_MSYS_1_BLOCK_COUNT EQUAL 12") !=
+  assert(cmake.find("CONFIG_BT_NIMBLE_MSYS_1_BLOCK_COUNT EQUAL 24") !=
+         std::string::npos);
+  assert(cmake.find("CONFIG_BT_NIMBLE_MSYS_2_BLOCK_COUNT EQUAL 12") !=
          std::string::npos);
   assert(cmake.find("CONFIG_BT_NIMBLE_MAX_CONNECTIONS EQUAL 3") !=
          std::string::npos);
@@ -970,7 +972,9 @@ void release_build_rejects_internal_ram_profile_drift() {
          std::string::npos);
   assert(defaults.find("CONFIG_BT_NIMBLE_HOST_TASK_STACK_SIZE=4096") !=
          std::string::npos);
-  assert(defaults.find("CONFIG_BT_NIMBLE_MSYS_1_BLOCK_COUNT=12") !=
+  assert(defaults.find("CONFIG_BT_NIMBLE_MSYS_1_BLOCK_COUNT=24") !=
+         std::string::npos);
+  assert(defaults.find("CONFIG_BT_NIMBLE_MSYS_2_BLOCK_COUNT=12") !=
          std::string::npos);
   assert(defaults.find("CONFIG_BT_NIMBLE_MAX_CONNECTIONS=3") !=
          std::string::npos);
@@ -2998,7 +3002,11 @@ void keyboard_report_ranges_cover_every_parsed_keycode() {
 void wireless_voice_leaves_room_for_control_traffic() {
   const auto ble = read_source("main/platform/ble_hid.cpp");
   const auto pump = section(ble, "void transmit_voice(", "int voice_control(");
-  const auto reserve = pump.find("os_msys_num_free() <= kVoiceReservedMbufs");
+  // The pool the packet came from decides. os_msys_num_free() also counts the
+  // large-block pool, which small packets and replies never borrow from.
+  assert(pump.find("free_buffers = buf->om_omp->omp_pool->mp_num_free") !=
+         std::string::npos);
+  const auto reserve = pump.find("voice_may_send(free_buffers)");
   const auto notify = pump.find("ble_gatts_notify_custom");
   const auto pop = pump.find("voice_backlog.pop()");
   assert(reserve != std::string::npos);
@@ -3520,7 +3528,7 @@ void peripheral_power_lifecycle_is_system_owned_and_ordered() {
 
   assert(app_main.find("esp_reset_reason()") != std::string::npos);
   assert(app_main.find("reset_reason=%d brownout=%d") != std::string::npos);
-  assert(app_main.find("0.4.54-idf-v2-studio-v1") !=
+  assert(app_main.find("0.4.55-idf-v2-studio-v1") !=
          std::string::npos);
 }
 

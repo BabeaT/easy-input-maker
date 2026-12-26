@@ -88,6 +88,7 @@ std::uint32_t VoiceBacklog::epoch(std::uint32_t now_ms) {
   // task renewed the lease.
   if (static_cast<std::int32_t>(now_ms - deadline_base_ms_) >=
       static_cast<std::int32_t>(limit)) {
+    if (state_ == State::Streaming) ++lapses_;
     cancel();
     return 0;
   }

@@ -41,6 +41,7 @@
 #include "platform/gpio_keys.h"
 #include "platform/keyboard_audio.h"
 #include "platform/led_strip_status.h"
+#include "platform/link_trace.h"
 #include "platform/nvs_store.h"
 #include "platform/peripheral_power.h"
 #include "platform/usb_hid.h"
@@ -74,7 +75,7 @@ constexpr const char* kFirmwareVersion =
     "0.4.40-idf-v2-spk-boot-probe";
 #elif defined(EASY_INPUT_SPEAKER_ASSETS_PRODUCT)
 constexpr const char* kFirmwareVersion =
-    "0.4.54-idf-v2-studio-v1";
+    "0.4.55-idf-v2-studio-v1";
 #else
 constexpr const char* kFirmwareVersion = "0.4.40-idf-v2-audio-pool";
 #endif
@@ -3073,6 +3074,11 @@ bool handle_input_event(const easy_input::InputEvent& event, void* context) {
     app->usb.arm_wireless_preroll();
   }
   if (event.phase == ai_keyboard::InputPhase::Pressed) {
+    // Which physical key and whether a link existed; never what it sends.
+    if (!app->usb.mounted())
+      easy_input::trace_link(ai_keyboard::LinkEvent::Key,
+                             static_cast<std::uint32_t>(event.input) + 1,
+                             app->ble.connected() ? 1 : 0);
     request_key_cue(app, event.input, false, now);
   }
   return true;
@@ -3390,6 +3396,13 @@ void process_pending_status_refresh(AppContext* app, std::uint32_t now_ms) {
                                              ai_keyboard::kUsbConfigExportKind);
     usb_requested = false;
   }
+  if (usb_requested && usb_request.flags == ai_keyboard::kStatusRequestFlagLinkTrace) {
+    app->usb.queue_status_response_for_epoch(usb_request.request_id,
+                                             easy_input::export_link_trace(),
+                                             usb_request_epoch,
+                                             ai_keyboard::kLinkTraceKind);
+    usb_requested = false;
+  }
   const bool ble_requested =
       app->status_refresh_pending.exchange(false, std::memory_order_acq_rel);
   if (!usb_requested && !ble_requested) {
@@ -3492,6 +3505,7 @@ void log_heartbeat(AppContext* app, std::uint32_t now_ms) {
 
 void log_boot_summary() {
   const esp_reset_reason_t reset_reason = esp_reset_reason();
+  easy_input::begin_link_trace(static_cast<std::uint8_t>(reset_reason));
   ESP_LOGI(kTag,
            "reset_reason=%d brownout=%d",
            static_cast<int>(reset_reason),

@@ -21,6 +21,15 @@ namespace ai_keyboard {
 // host task consumes and the input task arms.
 constexpr std::size_t kVoicePacketBytes = 89;  // one 10 ms packet
 using VoicePacket = std::array<std::uint8_t, kVoicePacketBytes>;
+// Audio must never take the last small Bluetooth buffers. The reply to the
+// desktop's heartbeat needs one and a key report needs two; a reply that finds
+// none is lost for good, and the PC then drops the link after 30 s.
+constexpr unsigned kVoiceReservedBuffers = 6;
+// ``free_buffers`` is counted after the packet's own buffer was taken. Sending
+// takes one more for the notification header.
+constexpr bool voice_may_send(unsigned free_buffers) {
+  return free_buffers >= kVoiceReservedBuffers + 1;
+}
 constexpr std::uint32_t kPrerollMaxMs = 3000;
 constexpr std::uint32_t kVoiceLeaseMs = 2500;
 
@@ -53,6 +62,8 @@ class VoiceBacklog {
   void pop();
   std::size_t size() const { return size_; }
   std::uint32_t dropped() const { return dropped_; }
+  // Sessions that ended because the desktop's heartbeat stopped arriving.
+  std::uint32_t lapses() const { return lapses_; }
 
  private:
   void clear_packets();
@@ -67,6 +78,7 @@ class VoiceBacklog {
   std::uint32_t token_ = 0;
   std::uint32_t deadline_base_ms_ = 0;
   std::uint32_t dropped_ = 0;
+  std::uint32_t lapses_ = 0;
 };
 
 }  // namespace ai_keyboard

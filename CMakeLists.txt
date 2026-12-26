@@ -271,13 +271,20 @@ endif()
 # Keep the release memory profile explicit and fail at configure time instead
 # of producing a subtly broken binary. sdkconfig.defaults carries the
 # canonical values for clean builds.
+#
+# Small mbufs (msys1) carry wireless audio, key reports and every ATT reply, so
+# they get 24 blocks. The hardly used large blocks (msys2) were halved in
+# return: both pools together, and the largest single allocation, stay below
+# the former 12 + 24 split. Do not raise one without lowering the other.
 if(NOT CONFIG_BT_NIMBLE_HOST_TASK_STACK_SIZE EQUAL 4096 OR
-   NOT CONFIG_BT_NIMBLE_MSYS_1_BLOCK_COUNT EQUAL 12 OR
+   NOT CONFIG_BT_NIMBLE_MSYS_1_BLOCK_COUNT EQUAL 24 OR
+   NOT CONFIG_BT_NIMBLE_MSYS_2_BLOCK_COUNT EQUAL 12 OR
    NOT CONFIG_BT_NIMBLE_MAX_CONNECTIONS EQUAL 3)
   message(FATAL_ERROR
     "EasyInput release BLE memory profile drifted "
     "(host_stack=${CONFIG_BT_NIMBLE_HOST_TASK_STACK_SIZE}, "
     "msys1=${CONFIG_BT_NIMBLE_MSYS_1_BLOCK_COUNT}, "
+    "msys2=${CONFIG_BT_NIMBLE_MSYS_2_BLOCK_COUNT}, "
     "connections=${CONFIG_BT_NIMBLE_MAX_CONNECTIONS}). "
     "Do not reuse an ignored/stale sdkconfig; regenerate a clean sdkconfig "
     "from sdkconfig.defaults.")

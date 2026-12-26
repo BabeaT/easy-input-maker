@@ -89,7 +89,8 @@ bool encode_status_hid_response_chunk(
   if (request_id == 0 || out == nullptr) {
     return false;
   }
-  const auto total_chunks = kind == kUsbConfigExportKind && !json.empty() &&
+  const bool long_reply = kind == kUsbConfigExportKind || kind == kLinkTraceKind;
+  const auto total_chunks = long_reply && !json.empty() &&
                                     json.size() <= kUsbConfigExportMaxLen
       ? (json.size() + kStatusResponseJsonPerChunk - 1) / kStatusResponseJsonPerChunk
       : kind == kStatusResponseCommandKind ? status_hid_response_chunk_count(json.size()) : 0;

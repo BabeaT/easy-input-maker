@@ -5,6 +5,7 @@ set(easy_input_main_sources
   "platform/gpio_keys.cpp"
   "platform/keyboard_audio.cpp"
   "platform/led_strip_status.cpp"
+  "platform/link_trace.cpp"
   "platform/nvs_store.cpp"
   "platform/peripheral_power.cpp"
   "platform/usb_hid.cpp"

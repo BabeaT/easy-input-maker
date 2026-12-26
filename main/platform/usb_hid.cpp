@@ -1,5 +1,6 @@
 #include "platform/usb_hid.h"
 #include "platform/ble_voice.h"
+#include "platform/link_trace.h"
 
 #include <algorithm>
 #include <array>
@@ -2096,6 +2097,7 @@ void UsbHidTransport::reset_speaker_assets_response() {
 }  // namespace easy_input
 
 extern "C" void tud_mount_cb(void) {
+  easy_input::trace_link(ai_keyboard::LinkEvent::Usb, 1);
   if (easy_input::s_active_transport != nullptr) {
     easy_input::s_active_transport->on_audio_streaming_changed(false);
     easy_input::s_active_transport->on_tinyusb_mount();
@@ -2103,6 +2105,7 @@ extern "C" void tud_mount_cb(void) {
 }
 
 extern "C" void tud_umount_cb(void) {
+  easy_input::trace_link(ai_keyboard::LinkEvent::Usb, 0);
   if (easy_input::s_active_transport != nullptr) {
     easy_input::s_active_transport->on_tinyusb_unmount();
   }
