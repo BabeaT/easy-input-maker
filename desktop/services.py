@@ -18,6 +18,7 @@ import apps
 import beats
 import exporter
 import flows
+import link_trace
 import padmap
 import segmenter
 import sound_kit
@@ -31,6 +32,7 @@ LANGUAGES = ("auto", "zh", "en", "yue", "ja", "ko")
 FLOW_ORDER = tuple(flows.FLOWS)
 WAKING_S = 0.6          # wireless and still no sound: say that the keyboard is waking up
 MIC_LOOKS = 8           # after plugging in: look this often (every 4 s) for the USB microphone
+LOG_LINES = 400         # how much of our own log goes into an exported one
 GAP_S = 1.2             # sound stopped half way: say that it is reconnecting
 SWITCH_S = 60           # how long the knob can still swap the text just pasted
 SETTLE_S = 0.6          # wait for the knob to stop before calling the AI
@@ -933,6 +935,40 @@ class Studio:
         path = exporter.export(self.deps.documents() / "BabeaT", day, self.history.list(day=day, limit=100000), kind)
         self.deps.reveal(path)
         return {"name": path.name}
+
+    def export_log(self):
+        """One text file for "it stopped working": what the keyboard recorded
+        about its link, then the end of our own log. Neither holds any text."""
+        note = ""
+        if self.session:
+            raise StudioError("先结束听写再导出日志")
+        try:
+            path = self._kb_path()
+        except StudioError:
+            path, note = None, "没有读到键盘那一半：先用 USB 线接上键盘，再导出一次。"
+        if path:
+            self._kb_claim()
+            try:
+                note = link_trace.render(self.deps.link_trace(path))
+            except TimeoutError:
+                note = "键盘没有回答：固件要 0.4.55 或更新才有这份记录。"
+            except Exception as exc:
+                note = f"键盘记录没有读出来（{type(exc).__name__}）。"
+            finally:
+                self.kb["busy"] = False
+        try:
+            lines = (core.DATA / "logs" / "studio.log").read_text("utf-8", "replace").splitlines()[-LOG_LINES:]
+        except OSError:
+            lines = ["没有找到 Studio 的日志。"]
+        folder = self.deps.documents() / "BabeaT"
+        folder.mkdir(parents=True, exist_ok=True)
+        out = folder / time.strftime("排查日志-%Y%m%d-%H%M%S.txt")
+        body = "\n".join((time.strftime("导出时间 %Y-%m-%d %H:%M:%S"), "", "== 键盘 ==", note, "",
+                          "== Studio ==", *lines, ""))
+        # Error reports name program files, and those can sit in a user folder.
+        out.write_text(body.replace(str(Path.home()), "~"), encoding="utf-8")
+        self.deps.reveal(out)
+        return {"name": out.name, "keyboard": note.startswith("键盘记录 ")}
 
     def copy_entry(self, entry_id):
         e = self.history.get(entry_id)

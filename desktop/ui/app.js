@@ -655,7 +655,7 @@ function renderRules() {
     <p style="font:12px var(--ui);color:var(--ink-3)">被接管的键不会再传给其他软件。F13–F20 普通键盘上没有，由 PADS 同步后的键盘发出。打游戏或远程桌面要用这些键时，在托盘菜单里点「暂停接管按键」。</p>
     <div style="font:400 18px var(--display);letter-spacing:1px;margin-top:14px">TAPES & ENGINE</div>
     <p class="sub">录音留 <span class="hl">1 天</span>，文字一直留着。识别全在本机（SenseVoice + Zipformer）；只有长一点的 CLEAN 和其他笔法才把文字发给 DeepSeek，录音从不离开电脑。</p>
-    <div class="row"><button class="btn sm" id="openData">打开数据文件夹</button><span style="font:12px var(--ui);color:var(--ink-3)">BabeaT Studio ${esc(S.version)}</span></div>`);
+    <div class="row"><button class="btn sm" id="openData">打开数据文件夹</button><button class="btn sm" id="exportLog">导出排查日志</button><span style="font:12px var(--ui);color:var(--ink-3)">BabeaT Studio ${esc(S.version)}</span></div>`);
   $('#modeSeg').onclick = async e => { const b = e.target.closest('button'); if (b && await setS('trigger_mode', b.dataset.m, '触发方式改好了')) renderRules(); };
   $('#pasteSel').onchange = e => setS('paste_mode', e.target.value, '上屏方式改好了');
   $('#maxSel').onchange = e => setS('max_minutes', +e.target.value, '改好了');
@@ -671,6 +671,10 @@ function renderRules() {
     await setS('apps', map, `${x} 的规矩改好了`);
   });
   $('#openData').onclick = () => attempt(() => api('openData'));
+  $('#exportLog').onclick = async () => {
+    const r = await attempt(() => api('exportLog'));
+    if (r) toast(r.keyboard ? `存到「文档 / BabeaT / ${r.name}」了` : '存好了，但没读到键盘的记录，打开文件看原因', !r.keyboard);
+  };
 }
 
 const RENDER = {today: renderToday, tapes: () => TAPES.load(), flow: renderFlow, pads: renderPads, words: renderWords, live: renderLive, rules: renderRules};

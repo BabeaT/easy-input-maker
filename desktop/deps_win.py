@@ -168,6 +168,9 @@ class WinDeps:
         """Percent or None. ``path``: USB keyboard, otherwise Bluetooth."""
         return board.read_battery(path) if path else board.battery(self.link.read_status())
 
+    def link_trace(self, path):
+        return board.read_trace(path)
+
     def keep_link(self, on):
         self.link.set_keep(on)
 

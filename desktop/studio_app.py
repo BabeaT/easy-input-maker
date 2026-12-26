@@ -50,7 +50,7 @@ import voice_core as core  # noqa: E402
 from capsule import Capsule  # noqa: E402
 from machine import VOICE_ACTIONS, DictationMachine  # noqa: E402
 
-VERSION = "3.0.2"
+VERSION = "3.0.3"
 FREE_WEB_MS = 60_000  # the closed book gives its web engine memory back after this
 ENGINE_WAIT_MS = 6_000  # load the speech models by then even if the window is not up
 FONTS = HERE / "ui" / "fonts"
@@ -239,6 +239,7 @@ class StudioApp:
         menu.addSeparator()
         menu.addAction("打开本子", self.show_window)
         menu.addAction("TAPES 往日", lambda: self.show_window("tapes"))
+        menu.addAction("导出排查日志", lambda: self.safe(self.studio.export_log))
         menu.addSeparator()
         menu.addAction("退出", self.quit)
         self.menu = menu
@@ -740,6 +741,8 @@ class StudioApp:
         if method == "songRemove":
             s.songs.remove(args[0])
             return s.songs.list()
+        if method == "exportLog":
+            return s.export_log()
         if method == "openData":
             os.startfile(str(core.DATA))
             return True

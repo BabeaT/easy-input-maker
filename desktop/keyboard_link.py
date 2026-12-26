@@ -40,6 +40,16 @@ def read_battery(path):
         dev.close()
 
 
+def read_trace(path):
+    """The keyboard's record of its wireless link. Firmware 0.4.55 and later."""
+    dev = hid.device()
+    dev.open_path(path)
+    try:
+        return read_response(dev,4,7,2049)
+    finally:
+        dev.close()
+
+
 def write_sounds(path,manifest,payload,progress,journal,cancelled):
     """Replace the keyboard's own sounds. Returns the digest it now holds."""
     dev = hid.device()

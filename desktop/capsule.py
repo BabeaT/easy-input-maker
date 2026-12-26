@@ -14,6 +14,7 @@ from PySide6.QtGui import (QColor, QCursor, QFont, QFontMetricsF, QGuiApplicatio
 from PySide6.QtWidgets import QWidget
 
 import flows
+from meter import Meter
 
 ACID = QColor("#D8FF3E")
 REC = QColor("#FF3B2F")
@@ -57,8 +58,8 @@ class Capsule(QWidget):
         self.msg = ""
         self.hint = ""
         self.preview = ""
-        self.levels = [0.0] * 18
-        self.level = 0.0
+        self.meter = Meter()
+        self.levels = [0.0] * self.meter.bars
         self.t0 = time.monotonic()
         self.paused_at = None
         self.source = ""        # which way the sound comes: USB, 蓝牙 or 电脑
@@ -79,7 +80,8 @@ class Capsule(QWidget):
         self.hider.stop()
         self.place, self.paused_at, self.waiting, self.source = place, None, "", ""
         self.state, self.tag, self.hint, self.preview, self.msg = "rec", tag, hint, "", ""
-        self.levels = [0.0] * 18
+        self.meter.reset()
+        self.levels = [0.0] * self.meter.bars
         self.t0 = time.monotonic()
         self.burst_at = None
         self._show()
@@ -110,7 +112,7 @@ class Capsule(QWidget):
         self.update()
 
     def set_level(self, v):
-        self.level = max(0.0, min(1.0, float(v)))
+        self.meter.feed(v, time.monotonic())
 
     def set_preview(self, text):
         self.preview = text or ""
@@ -190,9 +192,7 @@ class Capsule(QWidget):
 
     def _tick(self):
         if self.state == "rec":
-            jitter = [max(0.04, self.level * (0.45 + 0.55 * abs(math.sin(time.monotonic() * 7 + i * 0.9))))
-                      for i in range(len(self.levels))]
-            self.levels = [0.6 * a + 0.4 * b for a, b in zip(self.levels, jitter)]
+            self.levels = self.meter.step(time.monotonic())
         self.update()
 
     def mousePressEvent(self, event):
@@ -309,9 +309,9 @@ class Capsule(QWidget):
         p.drawText(QRectF(x + 14, cy - 12, 40, 24), Qt.AlignVCenter | Qt.AlignLeft, "REC")
         bx = x + 56
         for i, v in enumerate(self.levels):
-            h = 3 + v * 22
+            h = 4 + v * 26
             p.setBrush(PAPER if i % 3 == 2 else ACID)
-            p.drawRect(QRectF(bx + i * 8, cy + 11 - h, 5, h))
+            p.drawRoundedRect(QRectF(bx + i * 8, cy - h / 2, 4, h), 2, 2)
         self._paint_clock(p, tape)
 
     def _paint_clock(self, p, tape):
