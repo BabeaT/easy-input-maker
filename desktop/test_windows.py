@@ -60,6 +60,7 @@ class WindowsTests(unittest.TestCase):
 
     def test_second_start_only_wakes_the_first(self):
         import threading
+        import time
         from PySide6.QtCore import QCoreApplication
         from PySide6.QtNetwork import QLocalServer
         import wake
@@ -72,7 +73,11 @@ class WindowsTests(unittest.TestCase):
             woken = []
             thread = threading.Thread(target=lambda: woken.append(wake.wake_running()))
             thread.start()
-            self.assertTrue(server.waitForNewConnection(3000)[0])
+            end = time.monotonic() + 5
+            while time.monotonic() < end and not server.hasPendingConnections():
+                app.processEvents()
+                time.sleep(0.01)  # lets the thread run; waitForNewConnection() would not
+            self.assertTrue(server.hasPendingConnections())
             thread.join(3)
             self.assertEqual(woken, [True])
             server.close()
