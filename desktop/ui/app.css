@@ -410,7 +410,7 @@ body.play #playTabs{display:flex}
 .fxrow .tick{width:20px;height:20px;border:2.5px solid #111;border-radius:4px}.fxrow.on .tick{background:var(--acid)}.fxrow.on .tick::before{content:"✓";font:15px/15px var(--ui)}
 .fxrow .os{display:flex;gap:8px;font:13px var(--hand)}.fxrow select.inp{font-size:13px;padding:2px 4px}
 /* ways to play */
-#playTabs button[hidden]{display:none}
+#playTabs button[hidden],#stDrop[hidden]{display:none}
 #ways{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;border:2px solid #D6CFC1;border-radius:4px;overflow:hidden;margin-top:10px}#ways button{font:15px/1 var(--hand);color:#D6CFC1;padding:7px 4px;border-left:2px solid #D6CFC1;white-space:nowrap}#ways button:first-child{border-left:0}#ways button.on{background:var(--acid);color:#111}#ways i{font:400 12px var(--display);opacity:.6;margin-right:5px}
 #playL[data-layer=easy] :is(#loopStrip,#beatSteps,#beatDemo,.tempo),#playL[data-layer=teach] :is(#loopStrip,#beatSteps,#beatDemo,.tempo),#playL[data-layer=deck] :is(#beatSteps,#beatDemo,.tempo){display:none}
 #playL #beatRec.on{background:var(--yellow);color:#111;border-color:var(--yellow)}

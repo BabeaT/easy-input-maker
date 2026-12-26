@@ -47,10 +47,11 @@ import beats  # noqa: E402
 import flows  # noqa: E402
 import padmap  # noqa: E402
 import voice_core as core  # noqa: E402
+import workflows  # noqa: E402
 from capsule import Capsule  # noqa: E402
 from machine import VOICE_ACTIONS, DictationMachine  # noqa: E402
 
-VERSION = "3.0.3"
+VERSION = "3.1.0"
 FREE_WEB_MS = 60_000  # the closed book gives its web engine memory back after this
 ENGINE_WAIT_MS = 6_000  # load the speech models by then even if the window is not up
 FONTS = HERE / "ui" / "fonts"
@@ -186,7 +187,7 @@ class StudioApp:
         self.tray_state = "off"
         self._build_tray()
         self.hook = KeyHook(lambda a, d, vk: self.pump.key.emit(a, d, vk), lambda: self.pump.escape.emit(),
-                            lambda: self.studio.session is not None)
+                            lambda: self.studio.session is not None or self.studio.pick is not None)
         self.studio.typed_at = lambda: self.hook.last_typed
         self.apply_bindings()
         try:
@@ -426,7 +427,16 @@ class StudioApp:
                 self.capsule.warn("HOLD UP", "键盘还是娱乐模式的键位 · 插一下 USB 就换回来", 3000)
             return
         now = int(time.monotonic() * 1000)
-        if action in VOICE_ACTIONS:
+        if action in workflows.SLOTS:
+            if down:
+                self.studio.step_down(action)
+                return
+            pick = self.studio.step_up()
+            if pick:
+                threading.Thread(target=self.studio.paste_step, args=(pick,), daemon=True).start()
+        elif action in VOICE_ACTIONS:
+            if down:
+                self.studio.step_cancel()
             cmds = self.machine.press(action, now) if down else self.machine.release(action, now)
             self.run(cmds, vk in padmap.PAD_KEYS)
         elif down and action == "again":
@@ -434,12 +444,19 @@ class StudioApp:
         elif down and action == "mute":
             self.studio.toggle_mute()
         elif down and action == "pause":
-            self.run(self.machine.toggle_pause())
+            if self.studio.step_flow():
+                return
+            if self.studio.session:
+                self.run(self.machine.toggle_pause())
+            else:
+                threading.Thread(target=self.studio.knob_enter, daemon=True).start()
         elif down and action in ("flow_prev", "flow_next"):
             self.studio.turn(1 if action == "flow_next" else -1)
 
     def on_escape(self):
-        if self.machine.recording:
+        if self.studio.pick:
+            self.studio.step_cancel()
+        elif self.machine.recording:
             self.run(self.machine.cancel())
         else:
             self.studio.cancel()  # recognising or rewriting
@@ -540,6 +557,9 @@ class StudioApp:
                 c.done(f"换成 {tag} 版了")
             else:
                 c.warn("HOLD UP", p.get("msg") or "没换成")
+        elif kind == "steps":
+            self.show_step(p)
+            return
         elif kind == "battery":
             percent = p.get("percent")
             self.battery_label = "" if percent is None else f"键盘电量 {percent}%"
@@ -601,6 +621,24 @@ class StudioApp:
                 c.warn("…", p.get("msg", ""), 3000)
         if self.window is not None and kind not in ("preview", "level", "ai_delta"):
             self.bridge.push.emit(kind, payload_json)
+
+    def show_step(self, p):
+        c, state = self.capsule, p.get("state")
+        if state == "pick":
+            c.pick(p["title"], p["names"], p["index"])
+        elif state == "cancel":
+            c.hide_now()
+        elif state == "note":
+            if self.studio.session:  # the bar belongs to the recording
+                self.tray.showMessage("BabeaT Studio", p.get("msg", ""), QSystemTrayIcon.Information)
+            else:
+                c.warn("HOLD UP", p.get("msg", ""))
+        elif state == "pasted":
+            c.done(f"{p['label']}　→　下次 {p['next']}" if not p.get("wrapped") else f"{p['label']} · 走完了，下次从头来")
+        elif state in ("copied", "admin"):
+            c.warn("HOLD UP", f"{p['label']} 已复制，Ctrl+V 贴上")
+        else:
+            c.error(f"{p['label']} 没贴上，再按一次")
 
     # ---------- API for the web UI ----------
     def api(self, method, args):
@@ -741,6 +779,8 @@ class StudioApp:
         if method == "songRemove":
             s.songs.remove(args[0])
             return s.songs.list()
+        if method == "workflow":
+            return s.workflow(*args)
         if method == "exportLog":
             return s.export_log()
         if method == "openData":

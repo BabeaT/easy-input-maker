@@ -24,6 +24,7 @@ import segmenter
 import sound_kit
 import terms
 import voice_core as core
+import workflows
 from history import History
 from lights import Lights
 
@@ -32,6 +33,7 @@ LANGUAGES = ("auto", "zh", "en", "yue", "ja", "ko")
 FLOW_ORDER = tuple(flows.FLOWS)
 WAKING_S = 0.6          # wireless and still no sound: say that the keyboard is waking up
 MIC_LOOKS = 8           # after plugging in: look this often (every 4 s) for the USB microphone
+PICK_S = 20.0           # a held workflow key without any turn is forgotten
 LOG_LINES = 400         # how much of our own log goes into an exported one
 GAP_S = 1.2             # sound stopped half way: say that it is reconnecting
 SWITCH_S = 60           # how long the knob can still swap the text just pasted
@@ -224,6 +226,13 @@ class Studio:
         self.beats = beats.Store(Path(data_dir or core.DATA) / "Beats")
         self.songs = beats.Songs(Path(data_dir or core.DATA) / "Beats")
         self.sessions = beats.Sessions(Path(data_dir or core.DATA) / "Beats")
+        self.steps = workflows.Store(Path(data_dir or core.DATA) / "Workflows")
+        self.pick, self.pick_since, self.pasting_step = None, 0.0, False
+        try:
+            self.steps.seed()
+            self.steps.refresh()  # now, so the housekeeping thread only reacts to real changes
+        except OSError:
+            pass  # the page shows an empty list; everything else still works
         self.beat_out = None            # the WAV being recorded in play mode
         # keys: "off", "pads" (knob needs newer firmware), "all"; note: why the keyboard did not switch
         self.play = dict(on=False, keys="off", note="")
@@ -349,7 +358,7 @@ class Studio:
                 self.deps.keep_link(n == 0 and bool(self.cfg.get("ble_keepalive", True)))
             except Exception:
                 pass
-            for job in (self._find_mic, self._play_keys, self._poll_battery, self._warn_admin):
+            for job in (self._find_mic, self._play_keys, self._poll_battery, self._warn_admin, self._look_at_steps):
                 try:
                     job()
                 except Exception:
@@ -422,7 +431,7 @@ class Studio:
                    "autostart", "max_minutes", "meeting_mute_on_dictation", "device", "cable", "ns",
                    "agc", "echo", "delay", "rules", "ai_url", "ai_model", "prompts", "onboarded",
                    "terms", "local_max_chars", "asr_language", "apps", "lights", "ble_keepalive",
-                   "meeting_ns", "meeting_agc"}
+                   "meeting_ns", "meeting_agc", "knob_enter"}
         if key not in allowed:
             raise StudioError("未知设置")
         if key == "rules":
@@ -494,7 +503,7 @@ class Studio:
         keys = ("trigger_mode", "default_flow", "paste_mode", "auto_enter", "sounds", "autostart",
                 "max_minutes", "meeting_mute_on_dictation", "device", "cable", "ns", "agc", "echo",
                 "delay", "rules", "prompts", "onboarded", "terms", "local_max_chars", "asr_language",
-                "apps", "recent_apps", "lights", "ble_keepalive", "meeting_ns", "meeting_agc")
+                "apps", "recent_apps", "lights", "ble_keepalive", "meeting_ns", "meeting_agc", "knob_enter")
         out = {k: self.cfg.get(k) for k in keys}
         out["triggers"] = self.triggers()
         out["ai_url"] = self.cfg.get("ai_url") or flows.DEFAULT_URL
@@ -579,6 +588,8 @@ class Studio:
     def turn(self, step):
         """While recording: choose the flow. Just after a paste: swap the text
         for another flow's version. Otherwise the knob scrolls as usual."""
+        if self.step_turn(step):
+            return
         s = self.session
         if s:
             if s.phase == "rec" and s.action != "edit":
@@ -904,6 +915,127 @@ class Studio:
         except Exception:
             res = "failed"
         self.emit("again", {"result": res, "chars": len(last["text"])})
+
+    # ---------- prompt workflows ----------
+    def _look_at_steps(self):
+        self._picking()
+        if self.steps.refresh():  # an editor or an AI agent saved a file
+            self.emit("workflows", {})
+
+    def step_down(self, slot):
+        """The key is held: show which card a release would paste."""
+        if self.session:
+            self.emit("steps", dict(state="note", msg="先收工，再贴流程"))
+            return
+        if self.pasting_step:
+            return  # a double tap must not paste the same card twice
+        try:
+            self.pick = workflows.Picker(self.steps, slot)
+            self.pick_since = time.monotonic()
+            self._show_pick()
+        except workflows.WorkflowError as exc:
+            self.pick = None
+            self.emit("steps", dict(state="note", msg=str(exc)))
+
+    def _show_pick(self):
+        self.emit("steps", dict(state="pick", **self.pick.state()))
+
+    def _picking(self):
+        """The picker, unless the key's release got lost with the link."""
+        if self.pick and time.monotonic() - self.pick_since > PICK_S:
+            self.step_cancel()
+        return self.pick
+
+    def step_turn(self, step):
+        if not self._picking():
+            return False
+        self.pick_since = time.monotonic()
+        try:
+            self.pick.turn(step)
+            self._show_pick()
+        except workflows.WorkflowError:
+            self.step_cancel()
+        return True
+
+    def step_flow(self):
+        """Knob pressed while the key is held: the next workflow."""
+        if not self._picking():
+            return False
+        self.pick_since = time.monotonic()
+        try:
+            self.pick.next_flow()
+            self._show_pick()
+        except (workflows.WorkflowError, IndexError):
+            self.step_cancel()
+        return True
+
+    def step_cancel(self):
+        if self.pick:
+            self.pick = None
+            self.emit("steps", dict(state="cancel"))
+
+    def step_up(self):
+        """The key was released. Returns what paste_step() should paste."""
+        pick, self.pick = self._picking(), None
+        self.pasting_step = pick is not None
+        return pick
+
+    def paste_step(self, pick):
+        """The place moves on only if pasting worked. Not for the UI thread."""
+        try:
+            self._paste_step(pick)
+        finally:
+            self.pasting_step = False
+
+    def _paste_step(self, pick):
+        try:
+            cards = pick.flow()["cards"]
+            card = cards[pick.index]
+        except (workflows.WorkflowError, IndexError):
+            self.emit("steps", dict(state="note", msg="这个流程里没有卡片"))
+            return
+        label = f"{pick.index} {card['name']}"
+        if not card["text"].strip():
+            self.emit("steps", dict(state="note", msg=f"「{label}」还是空的，先在 FLOW 页写内容"))
+            return
+        target = self.deps.foreground()
+        try:
+            with self.typing:
+                res = self.deps.insert(card["text"], target, apps.rule(self.cfg, (target or {}).get("exe"))["paste"], False)
+        except Exception:
+            res = "failed"
+        self.last_insert = None  # turning the knob now scrolls; it must not swap this text
+        after = (pick.index + 1) % len(cards)
+        if res == "pasted":
+            self.steps.go(pick.wid, after, pick.slot == workflows.SLOTS[0])
+            self.emit("workflows", {})
+        self.emit("steps", dict(state=res, label=label, wrapped=after == 0,
+                                next=f"{after} {cards[after]['name']}"))
+
+    def knob_enter(self):
+        """Knob pressed with nothing to pause: send what is in the text box."""
+        if self.session or not self.cfg.get("knob_enter", True):
+            return
+        with self.typing:
+            if self.deps.enter(self.deps.foreground()):
+                self.last_insert = None
+
+    def workflow(self, op, *args):
+        """Everything the page may do with workflows. Returns the fresh view."""
+        w, made = self.steps, None
+        if op == "create":
+            made = w.create(*args)
+        elif op == "brief":
+            self.deps.set_clipboard(w.brief(*args))
+        elif op == "open":
+            self.deps.reveal(w.path(*args))
+        elif op == "versions":
+            return w.versions(*args)
+        elif op in ("save_card", "add_card", "delete_card", "move_card", "rename", "delete", "restore", "reset", "assign", "go"):
+            getattr(w, op)(*args)
+        elif op != "view":
+            raise StudioError("未知操作")
+        return w.view() | {"made": made}
 
     def paste_entry(self, entry_id):
         """Paste an old entry where the cursor was before Studio was opened.

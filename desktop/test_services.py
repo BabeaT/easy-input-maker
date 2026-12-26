@@ -113,6 +113,10 @@ class FakeDeps:
         self.inserted.append(text)
         return self.insert_result
 
+    def enter(self, target):
+        self.entered = getattr(self, "entered", 0) + 1
+        return True
+
     def stream_chat(self, url, key, model, prompt, on_delta=None):
         if self.ai is None:
             raise TimeoutError("slow")

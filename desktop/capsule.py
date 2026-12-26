@@ -63,6 +63,7 @@ class Capsule(QWidget):
         self.t0 = time.monotonic()
         self.paused_at = None
         self.source = ""        # which way the sound comes: USB, 蓝牙 or 电脑
+        self.names, self.index = [], 0   # workflow cards while choosing one
         self.waiting = ""       # replaces the level meter while there is no sound yet
         self.place = None       # (x, y) in the target window; decides the screen
         self.burst_at = None
@@ -117,6 +118,15 @@ class Capsule(QWidget):
     def set_preview(self, text):
         self.preview = text or ""
         self.update()
+
+    def pick(self, title, names, index):
+        """Choosing a workflow card: the steps on the paper, the chosen one below."""
+        self.hider.stop()
+        self.names, self.index = names, index
+        name = f"{index} {names[index]}" if names else "还没有卡片"
+        self.state, self.tag, self.msg, self.source = "pick", title[:10], name, ""
+        self.hint = "松手贴出 · 转动选步骤 · 按旋钮换流程 · Esc 取消"
+        self._show()
 
     def busy(self, tag, msg):
         self.hider.stop()
@@ -209,7 +219,8 @@ class Capsule(QWidget):
         if self.state == "rec":
             return 380
         fm = QFontMetricsF(self._font(self.hand, 17))
-        return max(260, min(W - 40, fm.horizontalAdvance(self.msg) + 150))
+        tag = QFontMetricsF(self._font(self.display, 14)).horizontalAdvance(self.tag)
+        return max(260, min(W - 40, fm.horizontalAdvance(self.msg) + max(150, tag + 80)))
 
     def _tape_path(self, r):
         path = QPainterPath()
@@ -259,6 +270,9 @@ class Capsule(QWidget):
         p.restore()
         if self.state == "rec":
             self._paint_preview(p, tape)
+            self._paint_hint(p, tape)
+        elif self.state == "pick":
+            self._paint_steps(p)
             self._paint_hint(p, tape)
         p.end()
 
@@ -410,6 +424,39 @@ class Capsule(QWidget):
             if filler:
                 p.setPen(QPen(QColor("#111"), 3))
                 p.drawLine(QPointF(x, base - 6), QPointF(x + w, base - 6))
+            x += w
+        p.restore()
+
+    def _paint_steps(self, p):
+        """The steps in a row, with the chosen one kept in the middle."""
+        f = self._font(self.hand, 17)
+        fm = QFontMetricsF(f)
+        labels = [f"{i} {n}" for i, n in enumerate(self.names)]
+        widths = [fm.horizontalAdvance(x) + 22 for x in labels]
+        if not labels:
+            return
+        total, room = sum(widths), W - 60
+        left = (W - total) / 2 if total <= room else W / 2 - sum(widths[:self.index]) - widths[self.index] / 2
+        if total > room:  # do not leave a gap at either end
+            left = max(min(left, 30), W - 30 - total)
+        strip = QRectF((W - min(total, room)) / 2 - 8, 16, min(total, room) + 16, 38)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(0, 0, 0, 70))
+        p.drawRect(strip.translated(0, 4))
+        p.setBrush(PAPER)
+        p.drawRect(strip)
+        p.save()
+        p.setClipRect(strip)
+        p.setFont(f)
+        x = left
+        for i, (label, w) in enumerate(zip(labels, widths)):
+            r = QRectF(x, strip.top() + 5, w, 28)
+            if i == self.index:
+                p.setPen(Qt.NoPen)
+                p.setBrush(INK)
+                p.drawRoundedRect(r.adjusted(2, 0, -2, 0), 4, 4)
+            p.setPen(ACID if i == self.index else INK if i > self.index else GREY)
+            p.drawText(r, Qt.AlignCenter, label)
             x += w
         p.restore()
 

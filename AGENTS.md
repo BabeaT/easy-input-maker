@@ -6,7 +6,8 @@
 
 1. 阅读 `README.md`、`AI_DEVELOPMENT.md` 和当前任务相关代码。
 2. 涉及引脚、BOOT、GPIO8、USB、音频、睡眠或唤醒时，先阅读 `docs/hardware/easyinput-v2-safety.md`。
-3. 涉及许可证、第三方代码或素材时，检查 `LICENSE`、`THIRD_PARTY_NOTICES.md` 和对应资源说明。
+3. 修改或新增提示词流程（工作流里的 prompt）时，先阅读 `desktop/workflow_templates/README.md`：默认改使用者本机的流程文件，不改仓库里的初始版。
+4. 涉及许可证、第三方代码或素材时，检查 `LICENSE`、`THIRD_PARTY_NOTICES.md` 和对应资源说明。
 
 ## 开发边界
 

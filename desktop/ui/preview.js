@@ -21,6 +21,7 @@
     voice: ['开麦说话', 'voice'], bars: ['BARS 口播稿', 'voice'], edit: ['AI 改选中', 'voice'],
     again: ['再贴一次', 'studio'], mute: ['会议静音', 'studio'], pause: ['暂停 / 继续录音', 'studio'],
     flow_prev: ['上一个笔法', 'studio'], flow_next: ['下一个笔法', 'studio'],
+    step: ['流程 · 贴下一步', 'studio'], step_b: ['固定流程 A', 'studio'], step_c: ['固定流程 B', 'studio'],
     copy: ['复制', 'native'], paste: ['粘贴', 'native'], select_all: ['全选', 'native'], undo: ['撤销', 'native'],
     enter: ['回车', 'native'], backspace: ['退格', 'native'],
     hotkey: ['快捷键…', 'diy'], text: ['固定文字…', 'diy'], none: ['空着', 'diy'],
@@ -47,9 +48,9 @@
     settings: {trigger_mode: 'smart', default_flow: 'clean', paste_mode: 'paste', auto_enter: false, sounds: true, autostart: false,
       max_minutes: 30, meeting_mute_on_dictation: true, device: '', cable: '', ns: 2, agc: true, echo: false, delay: 100,
       rules: '扣得克斯 => Codex\n巴比特 => BabeaT', prompts: {}, onboarded: true,
-      triggers: {F13: 'voice', F14: 'bars', F15: 'edit', F16: 'again', F17: 'mute', F18: 'pause', F19: 'flow_prev', F20: 'flow_next', RWIN: 'voice', RALT: 'voice'},
+      triggers: {F13: 'voice', F14: 'bars', F15: 'edit', F16: 'again', F17: 'mute', F18: 'pause', F19: 'flow_prev', F20: 'flow_next', F21: 'step', F22: 'step_b', F24: 'step_c', RWIN: 'voice', RALT: 'voice'},
       ai_url: 'https://api.deepseek.com/chat/completions', ai_model: 'deepseek-chat', ai_key: false,
-      terms: 'BabeaT\nDeepSeek\n张姗', local_max_chars: 30, asr_language: 'auto', lights: true, ble_keepalive: true, meeting_ns: 1, meeting_agc: false,
+      terms: 'BabeaT\nDeepSeek\n张姗', local_max_chars: 30, asr_language: 'auto', lights: true, ble_keepalive: true, knob_enter: true, meeting_ns: 1, meeting_agc: false,
       apps: {'wechat.exe': {flow: 'dm', paste: null}}, recent_apps: ['wechat.exe', 'code.exe', 'windowsterminal.exe']},
     meeting: {on: false, on_air: false, muted: false},
     snd: {boot: 'factory', slots: {key1: {name: 'kick-808', ms: 420}, press: {name: 'vinyl-scratch', ms: 610}}},
@@ -80,12 +81,12 @@
 
   const soundState = () => Object.assign({used: 42435, max: 524288, problem: null, keys: Object.keys(S2.snd.slots).some(k => k !== 'boot'), written: false, pending: true, job: null}, S2.snd);
   const API = {
-    boot: () => ({version: '3.0.3 · 浏览器预览', terminals: ['windowsterminal.exe'], nav: location.hash.slice(1) || null, engine: {state: 'ready', msg: ''},
+    boot: () => ({version: '3.1.0 · 浏览器预览', terminals: ['windowsterminal.exe'], nav: location.hash.slice(1) || null, engine: {state: 'ready', msg: ''},
       settings: S2.settings, flows: FLOWS, edit_prompt: '按照我的口头指令修改下面这段文字。只返回修改后的完整文字，不要解释。\n指令：{{voice}}\n文字：\n{{selection}}',
       meeting: S2.meeting, keyboard: S2.kb, today: today(),
       devices: {mics: ['EasyInput AI Microphone', '麦克风阵列 (Realtek)', 'BabeaT Studio · 蓝牙键盘麦克风'], cables: ['CABLE Input (VB-Audio Virtual Cable)']},
       catalog: {actions: Object.fromEntries(Object.entries(ACTIONS).map(([k, [label, kind]]) => [k, {label, kind}])),
-        categories: [['VOICE 语音', ['voice', 'bars', 'edit']], ['STUDIO', ['again', 'mute', 'pause', 'flow_prev', 'flow_next']],
+        categories: [['VOICE 语音', ['voice', 'bars', 'edit']], ['STUDIO', ['step', 'step_b', 'step_c', 'again', 'mute', 'pause', 'flow_prev', 'flow_next']],
           ['NATIVE 键盘原生', ['copy', 'paste', 'select_all', 'undo', 'enter', 'backspace']], ['DIY', ['hotkey', 'text', 'none']]],
         trigger_labels: {RWIN: '右 Win（出厂 KEY1）', RALT: '右 Alt（出厂 KEY3 / 电脑键盘）'}}}),
     today,
@@ -136,6 +137,11 @@
     exportDay: () => { throw new Error('预览模式不写文件'); },
     addTerm: ([w]) => { S2.settings.terms += '\n' + w; return S2.settings; },
     compareLanguage: ([id]) => ['auto', 'zh', 'yue', 'en'].map(language => ({language, text: find(id).raw})),
+    workflow: ([op]) => {
+      if (op !== 'view') throw new Error('预览模式不改流程文件');
+      return {folder: '', current: 'demo', keys: {}, made: null, flows: [{id: 'demo', title: '示例流程', note: '', version: '1', at: 1, builtin: false, problems: [],
+        cards: [{name: '开场', text: '你是我的写作搭档。'}, {name: '大纲', text: '现在做第 1 步：列大纲。'}, {name: '成稿', text: '现在做第 2 步：写成稿。'}]}]};
+    },
     exportLog: () => { throw new Error('预览模式没有日志'); },
     openData: () => { throw new Error('预览模式没有数据文件夹'); },
   };

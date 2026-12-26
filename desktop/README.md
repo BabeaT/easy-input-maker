@@ -12,11 +12,12 @@ Windows 本地 AI 语音输入法、八键配置、USB／BLE 麦克风与会议�
 
 托盘常驻的语音输入：按住键盘 KEY1 说话，松开后文字进入光标所在窗口；点按一次可连续口述，再按一次结束，Esc 作废。主窗口是 BLACKBOOK 风格的本子（TODAY / TAPES / FLOW / PADS / WORDS / LIVE / RULES）。
 
-- 触发：系统键盘钩子接管右 Win（出厂 KEY1）、右 Alt（出厂 KEY3 与电脑键盘）以及 F13–F20（新固件同步后的 PAD 和旋钮）。被接管的键不会传给其他程序。可在 RULES 页改。
+- 触发：系统键盘钩子接管右 Win（出厂 KEY1）、右 Alt（出厂 KEY3 与电脑键盘）以及 F13–F24（新固件同步后的 PAD 和旋钮）。被接管的键不会传给其他程序。可在 RULES 页改。
 - 识别：启动时后台并行加载并预热本地模型；按下即开始收音，模型未就绪时音频先缓存。长口述在停顿处断句，边说边识别（segmenter.py）。字取自整句模型，标点和大小写取自实时模型（marks.py）。
 - 麦克风：键盘 USB → 键盘蓝牙 → Windows 默认麦克风。插拔 USB 后在后台更新设备列表，开始录音时不查。蓝牙连接常驻，中断后接着录（ble_link.py）；断了而 USB 插着时改走 USB。录音条下面写明走的是哪一路。
 - 打开：先出启动画面和窗口，再加载识别模型；已经在运行时，再次双击只叫出窗口（wake.py）。各步用时记在日志的 `startup` 行。
-- 旋钮（PADS 里选「听写旋钮」，需要新固件）：录音时按下暂停、转动换笔法；上屏后 1 分钟内转动换另一版；其他时候照常滚动。
+- 旋钮（PADS 里选「听写旋钮」，需要新固件）：录音时按下暂停、转动换笔法；上屏后 1 分钟内转动换另一版；其他时候按下是回车（RULES 可关），转动照常滚动。
+- 流程：一组按顺序用的提示词。按一下流程键贴出当前一步，下次自动到下一步；按住转旋钮选步骤，松手贴出；按住时按旋钮换流程；Esc 取消；不会自动发送。键在 PADS 里配（默认 F21，另有两个可固定流程的 F22、F24）。在 FLOW 页的「流程」里编辑，或让 AI 直接改 Markdown 文件：格式、命令和规则见 workflow_templates/README.md（workflows.py）。使用者的流程在本机 `Workflows`，每个版本都留底；仓库里只有自带的初始版。
 - 词库：WORDS 里的专有名词按读音和写法在本机纠正；使用 AI 笔法时，最多 80 个词会随提示词发给接口。
 - 笔法：RAW 和 30 字以内的 CLEAN 在本地处理；其余 CLEAN / BARS / REMIX / DM / AI 改选中走用户自带的 OpenAI 兼容接口（默认 DeepSeek），流式返回，8 秒没有新内容或按 Esc 时退回原话。改选中失败时不动原文。密钥只存在 Windows 凭据管理器。
 - 上屏：剪贴板粘贴后还原原剪贴板，并标记不进入 Win+V 历史；目标窗口变化或以管理员身份运行时只复制不粘贴。终端用 Shift+Insert，换行改成空格。每个软件可以单独设笔法和上屏方式。
@@ -33,7 +34,7 @@ Windows 本地 AI 语音输入法、八键配置、USB／BLE 麦克风与会议�
 纯逻辑测试可在任意系统运行：
 
 ```powershell
-& .venv/Scripts/python.exe -m unittest test_segmenter test_marks test_machine test_flows test_history test_padmap test_services test_studio_extra test_ble_link test_sound_kit test_beats
+& .venv/Scripts/python.exe -m unittest test_segmenter test_marks test_machine test_flows test_history test_padmap test_services test_studio_extra test_ble_link test_sound_kit test_beats test_link_tools test_workflows
 node test_sounds.js; node test_looper.js   # 合成音色与循环录音，需要 Node
 ```
 

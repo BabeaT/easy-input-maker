@@ -260,13 +260,14 @@ const TAPES = {
 };
 
 /* ---------- FLOW ---------- */
-const FLOWV = {sel: null, test: null};
+const FLOWV = {sel: null, test: null, page: 'pens'};
 function renderFlow() {
+  if (FLOWV.page === 'steps') return renderSteps();
   const st = S.settings || {}, sel = FLOWV.sel || st.default_flow || 'clean';
   FLOWV.sel = sel;
   const items = Object.entries(S.flows).map(([id, f]) => `<button class="flow ${id === sel ? 'on' : ''}" data-f="${id}"><span class="nm">${f.tag}</span><span class="ds"><b>${f.name}${id === st.default_flow ? ' · KEY1 默认' : ''}${id === 'bars' ? ' · PAD 2' : ''}</b><br>${f.desc}</span></button>`).join('')
     + `<button class="flow ${sel === 'edit' ? 'on' : ''}" data-f="edit"><span class="nm">EDIT</span><span class="ds"><b>AI 改选中 · PAD 3</b><br>先选中文字，按住说怎么改</span></button>`;
-  fill('#flowL', `${h2('FLOW', '笔法')}<p class="sub">说完之后用哪支笔改。RAW 全在本地；CLEAN 的短句也在本地；其他交给 DeepSeek，边改边出字。8 秒没有新字，或者你按 Esc，就直接贴原话。录音时转旋钮换笔法；贴完 1 分钟内再转，就换成另一版。</p><div class="flows" id="flows">${items}</div>`);
+  fill('#flowL', `${h2('FLOW', '笔法')}${flowSeg('pens')}<p class="sub">说完之后用哪支笔改。RAW 全在本地；CLEAN 的短句也在本地；其他交给 DeepSeek，边改边出字。8 秒没有新字，或者你按 Esc，就直接贴原话。录音时转旋钮换笔法；贴完 1 分钟内再转，就换成另一版。</p><div class="flows" id="flows">${items}</div>`);
   const meta = S.flows[sel], isEdit = sel === 'edit';
   const prompt = (st.prompts || {})[sel] || (isEdit ? S.editPrompt : meta && meta.prompt) || '';
   const test = FLOWV.test && FLOWV.test.flow === sel ? FLOWV.test : null;
@@ -287,6 +288,7 @@ function renderFlow() {
       <div class="row" style="margin-top:8px"><input class="inp" id="keyBox" type="password" placeholder="sk-…（只存本机）" style="flex:1"><button class="btn sm fill" id="saveKey">保存 Key</button></div>
       <div class="row" style="margin-top:8px"><input class="inp" id="urlBox" value="${esc(st.ai_url || '')}" style="flex:2"><input class="inp" id="modelBox" value="${esc(st.ai_model || '')}" style="flex:1"><button class="btn sm" id="saveAi">保存</button></div>
     </div>`);
+  wireFlowSeg();
   $('#flows').onclick = e => { const b = e.target.closest('[data-f]'); if (b) { FLOWV.sel = b.dataset.f; renderFlow(); } };
   const on = (id, fn) => { const el = $(id); if (el) el.onclick = fn; };
   const ls = $('#localSel'); if (ls) ls.onchange = () => setS('local_max_chars', +ls.value, '改好了');
@@ -377,7 +379,7 @@ function renderPads() {
     }
   } else {
     const cur = (PADS.drafts.knob || {}).action || S.kb.knob;
-    sheet = [['studio', '听写旋钮', '录音时：按一下暂停 / 继续，转动换笔法。刚贴完：转动换另一版。其他时候：转动照常滚动页面。', '需要新固件；Studio 没开时，旋钮不会滚动。'],
+    sheet = [['studio', '听写旋钮', '录音时：按一下暂停 / 继续，转动换笔法。刚贴完：转动换另一版。其他时候：按一下是回车发送（RULES 里能关），转动照常滚动页面。按住流程键时：转动选步骤，按一下换流程。', '需要新固件；Studio 没开时，旋钮不会滚动。'],
       ['scroll', '只管滚动', '出厂的样子：转动滚动页面，按一下切换横竖。', '']].map(([id, name, what, note]) =>
       `<button class="flow ${cur === id ? 'on' : ''}" data-knobset="${id}" ${busy || !S.kb.read ? 'disabled' : ''}><span class="ds"><b>${name}</b><br>${what}${note ? `<br><small>${note}</small>` : ''}</span></button>`).join('')
       + (S.kb.read ? cur === 'other' ? '<p class="empty">现在是你自己配的旋钮，选上面任意一个会替换它。</p>' : '' : '<p class="empty">先读取键盘，再选旋钮怎么用。</p>');
@@ -627,8 +629,8 @@ function renderRules() {
   const st = S.settings || {}, labels = (S.catalog && S.catalog.trigger_labels) || {};
   const mode = st.trigger_mode || 'smart';
   const trig = st.triggers || {};
-  const acts = [['voice', '开麦（默认笔法）'], ['bars', 'BARS 口播稿'], ['edit', 'AI 改选中'], ['again', '再贴一次'], ['mute', '会议静音'], ['pause', '暂停 / 继续'], ['flow_prev', '上一个笔法'], ['flow_next', '下一个笔法'], ['none', '不接管']];
-  const names = ['RWIN', 'RALT', 'F13', 'F14', 'F15', 'F16', 'F17', 'F18', 'F19', 'F20'];
+  const acts = [['voice', '开麦（默认笔法）'], ['bars', 'BARS 口播稿'], ['edit', 'AI 改选中'], ['again', '再贴一次'], ['mute', '会议静音'], ['pause', '暂停 / 继续'], ['flow_prev', '上一个笔法'], ['flow_next', '下一个笔法'], ['step', '流程 · 贴下一步'], ['step_b', '固定流程 A'], ['step_c', '固定流程 B'], ['none', '不接管']];
+  const names = ['RWIN', 'RALT', 'F13', 'F14', 'F15', 'F16', 'F17', 'F18', 'F19', 'F20', 'F21', 'F22', 'F24'];
   const own = st.apps || {}, exes = [...new Set([...Object.keys(own), ...(st.recent_apps || [])])].slice(0, 14);
   const optsOf = (list, now) => list.map(([v, l]) => `<option value="${v}" ${(now || '') === v ? 'selected' : ''}>${l}</option>`).join('');
   const flowOpts = [['', '默认笔法'], ...Object.entries(S.flows).map(([id, f]) => [id, `${f.tag} ${f.name}`])];
@@ -639,6 +641,7 @@ function renderRules() {
     ${chk('sounds', '开麦 KICK，收工 SNARE（提示音）', '从默认扬声器播放，很短')}
     ${chk('lights', '键盘灯跟着听写走', '录音红、改稿黄、贴好绿、出错闪红；旧固件录音是蓝色')}
     ${chk('ble_keepalive', '蓝牙麦克风一直连着', '开麦不用等；关掉更省键盘的电')}
+    ${chk('knob_enter', '没录音时，按旋钮 = 回车发送', '在所有软件里都算数，微信里也会直接发出去；旋钮要设成「听写旋钮」')}
     ${chk('auto_enter', '上屏后自动回车', '聊天软件里等于直接发出去，默认关')}
     <div style="font:400 18px var(--display);letter-spacing:1px;margin-top:12px">TRIGGER 触发</div>
     <div class="seg" id="modeSeg" style="max-width:380px;margin:6px 0 4px"><button data-m="smart" class="${mode === 'smart' ? 'on' : ''}">智能</button><button data-m="hold" class="${mode === 'hold' ? 'on' : ''}">按住说</button><button data-m="toggle" class="${mode === 'toggle' ? 'on' : ''}">按一下切换</button></div>
@@ -652,7 +655,7 @@ function renderRules() {
     <select class="inp" id="micSel" style="width:100%;margin:6px 0 4px"><option value="">自动（键盘 USB → 键盘蓝牙 → Windows 默认麦克风）</option>${mics}</select>
     <div style="font:400 18px var(--display);letter-spacing:1px;margin-top:14px">KEYS 接管哪些键</div>
     <table class="trig">${names.map(n => `<tr><td>${esc(labels[n] || n)}</td><td><select class="inp" data-trig="${n}">${acts.map(([a, l]) => `<option value="${a}" ${(trig[n] || 'none') === a ? 'selected' : ''}>${l}</option>`).join('')}</select></td></tr>`).join('')}</table>
-    <p style="font:12px var(--ui);color:var(--ink-3)">被接管的键不会再传给其他软件。F13–F20 普通键盘上没有，由 PADS 同步后的键盘发出。打游戏或远程桌面要用这些键时，在托盘菜单里点「暂停接管按键」。</p>
+    <p style="font:12px var(--ui);color:var(--ink-3)">被接管的键不会再传给其他软件。F13–F24 普通键盘上没有，由 PADS 同步后的键盘发出。打游戏或远程桌面要用这些键时，在托盘菜单里点「暂停接管按键」。</p>
     <div style="font:400 18px var(--display);letter-spacing:1px;margin-top:14px">TAPES & ENGINE</div>
     <p class="sub">录音留 <span class="hl">1 天</span>，文字一直留着。识别全在本机（SenseVoice + Zipformer）；只有长一点的 CLEAN 和其他笔法才把文字发给 DeepSeek，录音从不离开电脑。</p>
     <div class="row"><button class="btn sm" id="openData">打开数据文件夹</button><button class="btn sm" id="exportLog">导出排查日志</button><span style="font:12px var(--ui);color:var(--ink-3)">BabeaT Studio ${esc(S.version)}</span></div>`);
@@ -698,6 +701,7 @@ function onEvent(kind, json) {
   else if (kind === 'meeting_level') { const l = $('#lv'); if (l) l.style.width = Math.round(Math.min(1, p.v * 1.6) * 100) + '%'; }
   else if (kind === 'keyboard') { S.kb = p; renderTop(); if (current === 'pads' || current === 'today') RENDER[current](); }
   else if (kind === 'settings') { S.settings = p; }
+  else if (kind === 'workflows') STEPS.arrived();
   else if (kind === 'devices') { S.devices = p; if (['rules', 'live'].includes(current) && !document.querySelector('.leaf :focus, .spread :focus')) RENDER[current](); }
   else if (kind === 'battery') { S.kb.battery = p; renderTop(); }
   else if (kind === 'link') { S.kb.link = p.state; renderTop(); }

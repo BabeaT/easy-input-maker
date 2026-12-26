@@ -81,6 +81,9 @@ class WinDeps:
     def insert(self, text, target, mode, enter):
         return inserter.insert(text, target, mode, enter)
 
+    def enter(self, target):
+        return inserter.press_enter(target)
+
     def place(self, target):
         """Centre of a window in screen pixels, or None."""
         import win32gui

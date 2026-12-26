@@ -283,6 +283,13 @@ def insert(text, target, mode="paste", enter=False):
     return "pasted" if ok else "failed"
 
 
+def press_enter(target):
+    """False when the window is an administrator's or a modifier is stuck."""
+    if not same_window(target) or blocked(target) or not wait_modifiers():
+        return False
+    return bool(_send([(VK_RETURN, 0, 0), (VK_RETURN, 0, KEYEVENTF_KEYUP)]))
+
+
 def replace_last(text, target, mode="paste"):
     """Undo the paste we just made and paste another version."""
     if not same_window(target) or blocked(target) or not wait_modifiers():

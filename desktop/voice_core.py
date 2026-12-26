@@ -14,7 +14,7 @@ DEFAULTS = dict(keys=["听写", "润色", "翻译", "自定义", "未绑定", "�
                 url="", model="", device="", ids=[], ns=2, agc=True, echo=False,
                 delay=100, cable="", workflow="词库纠错\n去首尾空白\n复制",
                 # BabeaT Studio 2 (studio_app.py)
-                trigger_mode="smart", default_flow="clean", triggers={}, prompts={},
+                trigger_mode="smart", default_flow="clean", triggers={}, prompts={}, knob_enter=True,
                 paste_mode="paste", auto_enter=False, sounds=True, autostart=False,
                 max_minutes=30, meeting_mute_on_dictation=True, ai_url="", ai_model="",
                 onboarded=False,
