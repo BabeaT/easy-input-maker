@@ -61,6 +61,7 @@ class Capsule(QWidget):
         self.level = 0.0
         self.t0 = time.monotonic()
         self.paused_at = None
+        self.source = ""        # which way the sound comes: USB, 蓝牙 or 电脑
         self.waiting = ""       # replaces the level meter while there is no sound yet
         self.place = None       # (x, y) in the target window; decides the screen
         self.burst_at = None
@@ -76,7 +77,7 @@ class Capsule(QWidget):
     # ---------- public API ----------
     def start(self, tag, hint, place=None):
         self.hider.stop()
-        self.place, self.paused_at, self.waiting = place, None, ""
+        self.place, self.paused_at, self.waiting, self.source = place, None, "", ""
         self.state, self.tag, self.hint, self.preview, self.msg = "rec", tag, hint, "", ""
         self.levels = [0.0] * 18
         self.t0 = time.monotonic()
@@ -85,6 +86,10 @@ class Capsule(QWidget):
 
     def set_hint(self, hint):
         self.hint = hint
+        self.update()
+
+    def set_source(self, source):
+        self.source = source
         self.update()
 
     def set_tag(self, tag):
@@ -409,15 +414,16 @@ class Capsule(QWidget):
         p.restore()
 
     def _paint_hint(self, p, tape):
-        if not self.hint:
+        hint = " · ".join(x for x in (self.source, self.hint) if x)
+        if not hint:
             return
         f = self._font("Microsoft YaHei UI", 12)
         fm = QFontMetricsF(f)
-        w = fm.horizontalAdvance(self.hint) + 20
+        w = fm.horizontalAdvance(hint) + 20
         r = QRectF((W - w) / 2, tape.bottom() + 24, w, 22)
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(0, 0, 0, 150))
         p.drawRoundedRect(r, 2, 2)
         p.setPen(QColor("#fff"))
         p.setFont(f)
-        p.drawText(r, Qt.AlignCenter, self.hint)
+        p.drawText(r, Qt.AlignCenter, hint)

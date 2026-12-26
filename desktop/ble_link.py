@@ -141,6 +141,12 @@ class Link:
             self._poke()
             s.done.wait(3)
 
+    def release(self):
+        """End the current recording without waiting for the keyboard."""
+        if self.session:
+            self.session.stopping.set()
+        self._poke()
+
     def show_light(self, payload):
         """Best effort; only the latest value matters."""
         self.light = payload
@@ -304,7 +310,7 @@ class Link:
 
     def _on_packet(self, _sender, data):
         s, decoder = self.session, self.decoder
-        if s is None or decoder is None:
+        if s is None or decoder is None or s.stopping.is_set():
             return
         for block in decoder.feed(bytes(data)):
             self.last_packet = time.monotonic()

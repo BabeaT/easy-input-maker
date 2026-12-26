@@ -42,6 +42,7 @@ class FakeDeps:
         self.capture_started = threading.Event()
         self.selection = "原来的句子"
         self.studio_fw = True
+        self.mic, self.found, self.looks = "EasyInput AI Microphone", None, []
 
     def recognizer(self, language="auto"):
         time.sleep(self.load_delay)
@@ -65,6 +66,15 @@ class FakeDeps:
 
     def default_source(self, from_pad=False): return "EasyInput AI Microphone"
     def is_wireless(self, source): return self.wireless
+    def usb_microphone(self): return self.mic
+    def devices(self): return dict(mics=[self.mic] if self.mic else [], cables=[])
+
+    def rescan(self):
+        self.looks.append(self.found)
+        if self.found == "busy":
+            return False
+        self.mic = self.found
+        return True
     def light(self, payload): self.lights.append(payload[1])
     def battery(self, path=None): return None
     def keep_link(self, on): self.kept = on
@@ -292,6 +302,60 @@ class StudioLoopTests(unittest.TestCase):
         self.assertEqual(state["platform"], "macos")
         with self.assertRaises(services.StudioError):
             self.studio.keyboard_sync({})
+
+    def test_usb_microphone_is_found_after_plugging_in(self):
+        self.studio = self.make()
+        s, d = self.studio, self.deps
+        d.mic, s.kb["usb"], s.mic_looks = None, 1, 8     # plugged in, not in the list yet
+        d.found = "busy"
+        s._find_mic()
+        self.assertEqual(s.mic_looks, 8)                 # a stream is open: try again later
+        d.found = None
+        s._find_mic()
+        self.assertEqual(s.mic_looks, 7)                 # Windows is not ready yet
+        d.found = "EasyInput AI Microphone"
+        s._find_mic()
+        self.assertEqual((s.mic_looks, len(d.looks)), (0, 3))
+        self.assertIn(("devices", d.devices()), self.rec.events)
+        s._find_mic()
+        self.assertEqual(len(d.looks), 3)                # nothing left to do
+        s.kb["usb"], s.mic_looks, d.found = 0, 8, None   # pulled out: the old name must go
+        s._find_mic()
+        self.assertEqual((d.mic, s.mic_looks), (None, 0))
+
+    def test_starting_a_recording_never_looks_for_devices(self):
+        self.studio = self.make()
+        self.studio.start()
+        self.run_session()
+        self.assertEqual(self.deps.looks, [])
+        self.assertIn(("source", {"via": "USB"}), self.rec.events)
+
+    def test_bluetooth_that_goes_on_over_usb_is_shown(self):
+        self.studio = self.make()
+        d = self.deps
+        d.wireless = True
+        real = d.capture
+
+        def capture(name, stop, opts, meter, **kw):
+            chunks = real(name, stop, opts, meter, **kw)
+            yield next(chunks)
+            time.sleep(services.GAP_S + 0.4)             # Bluetooth is silent
+            opts["on_source"](d.mic)
+            yield from chunks
+        d.capture = capture
+        self.studio.start()
+        self.run_session(hold=services.GAP_S + 0.8)
+        self.assertEqual([p["via"] for k, p in self.rec.events if k == "source"], ["蓝牙", "USB"])
+        self.assertEqual([p["on"] for k, p in self.rec.events if k == "waking"], [True, False])
+        self.assertEqual(self.rec.sessions()[-1]["state"], "done")
+
+    def test_models_wait_for_the_window_but_not_for_a_key(self):
+        self.studio = self.make()
+        self.studio.start(engine=False)
+        self.assertFalse(self.studio.engine_ready.wait(0.2))
+        self.run_session(hold=0.3)
+        self.assertTrue(self.studio.engine_ready.is_set())
+        self.assertEqual(self.rec.sessions()[-1]["state"], "done")
 
     def test_settings_validation(self):
         self.studio = self.make()

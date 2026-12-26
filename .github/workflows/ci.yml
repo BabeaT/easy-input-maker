@@ -80,9 +80,31 @@ jobs:
           set -o pipefail; python -X faulthandler -m unittest -v test_windows test_segmenter test_marks test_machine
           test_padmap test_flows test_history test_services test_studio_extra test_ble_link test_sound_kit test_beats test_wireless
           test_integration 2>&1 | tee "$RUNNER_TEMP/tests.txt"
+      # The real program, twice: does the window come up, and where does the time go?
+      - shell: python
+        run: |
+          import os, pathlib, subprocess, sys, time
+          tmp = pathlib.Path(os.environ["RUNNER_TEMP"])
+          for turn in ("first", "second"):
+              data = tmp / turn
+              app = subprocess.Popen([sys.executable, "studio_app.py", "--data-dir", str(data), "--model-dir", str(tmp / "none")])
+              text, end = "", time.monotonic() + 60
+              while time.monotonic() < end and "page ready" not in text:
+                  time.sleep(1)
+                  logs = list(data.rglob("studio.log"))
+                  text = logs[0].read_text("utf-8", "replace") if logs else ""
+              laps = [line.split("startup ")[1] for line in text.splitlines() if "startup " in line]
+              if turn == "second":
+                  began = time.monotonic()
+                  code = subprocess.run([sys.executable, "studio_app.py"], timeout=30).returncode
+                  laps.append(f"starting it again took {time.monotonic() - began:.1f}s, exit {code}")
+              app.kill()
+              app.wait()
+              print(f"::notice::{turn} start: " + "; ".join(laps))
+              assert "page ready" in text, text[-1500:]
       # Readable without signing in, unlike the log.
       - shell: bash
-        run: grep -E "skipped|^Ran " "$RUNNER_TEMP/tests.txt" | sed "s/^/::notice::/" || true
+        run: grep -E "skipped|^timing|^Ran " "$RUNNER_TEMP/tests.txt" | sed "s/^/::notice::/" || true
       - if: failure()
         shell: python
         run: |

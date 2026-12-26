@@ -15,9 +15,50 @@ FRAME = RATE // 100
 LEVELS = ("关闭", "轻度", "标准", "强力")
 
 
+USB_MIC = "EasyInput AI Microphone"
+SWITCH_S = 2.0          # Bluetooth silent for this long: use the cable if there is one
+
+# PortAudio reads the device list once, when it starts. Restarting it is the
+# only way to see a microphone plugged in later, and would cut every open
+# stream, so ``_pa`` counts them.
+_pa_lock = threading.RLock()
+_pa_open = 0
+
+
+@contextmanager
+def _stream_open():
+    global _pa_open
+    with _pa_lock:
+        _pa_open += 1
+    try:
+        yield
+    finally:
+        with _pa_lock:
+            _pa_open -= 1
+
+
+def rescan():
+    """Read the device list again. False while any sound stream is open.
+
+    Call from one long-lived thread: PortAudio ties COM to the caller."""
+    with _pa_lock:
+        if _pa_open:
+            return False
+        sd._terminate()
+        sd._initialize()
+        return True
+
+
 def wasapi_devices():
-    return [(i, d) for i, d in enumerate(sd.query_devices())
-            if sd.query_hostapis(d["hostapi"])["name"] == "Windows WASAPI"]
+    with _pa_lock:
+        return [(i, d) for i, d in enumerate(sd.query_devices())
+                if sd.query_hostapis(d["hostapi"])["name"] == "Windows WASAPI"]
+
+
+def usb_microphone():
+    """Name of the keyboard's USB microphone, or None."""
+    names = [d["name"] for _, d in wasapi_devices() if d["max_input_channels"] and USB_MIC in d["name"]]
+    return names[0] if len(names) == 1 else None
 
 
 VIRTUAL = ("cable output", "voicemeeter", "virtual")
@@ -27,13 +68,15 @@ HANDS_FREE = ("hands-free", "handsfree", "免提", "ag audio")
 
 def default_microphone():
     """The Windows default microphone, or the first real one. None if absent."""
-    devices = [(i, d) for i, d in wasapi_devices() if d["max_input_channels"]]
+    with _pa_lock:
+        devices = [(i, d) for i, d in wasapi_devices() if d["max_input_channels"]]
+        apis = sd.query_hostapis()
     names = [d["name"] for _, d in devices]
 
     def usable(name):
         low = name.lower()
         return names.count(name) == 1 and not any(w in low for w in VIRTUAL + HANDS_FREE)
-    api = next((a for a in sd.query_hostapis() if a["name"] == "Windows WASAPI"), None)
+    api = next((a for a in apis if a["name"] == "Windows WASAPI"), None)
     preferred = api["default_input_device"] if api else -1
     for i, d in devices:
         if i == preferred and usable(d["name"]):
@@ -185,6 +228,11 @@ def capture(name, stop, options, meter, meeting=False, on_air=None, gate=None, t
 
 
 def _capture(name, stop, options, meter, meeting, on_air, gate=None, taps=None):
+    with _stream_open():
+        yield from _capture_open(name, stop, options, meter, meeting, on_air, gate, taps)
+
+
+def _capture_open(name, stop, options, meter, meeting, on_air, gate=None, taps=None):
     devices = wasapi_devices()
     ble = name == wireless.SOURCE
     try:
@@ -209,16 +257,38 @@ def _capture(name, stop, options, meter, meeting, on_air, gate=None, taps=None):
         refs = stack.enter_context(reference_stream()) if options["echo"] else None
 
         errors = []
+        link = None
+
+        def open_mic(index):
+            stack.enter_context(sd.InputStream(device=index, channels=1, samplerate=RATE,
+                blocksize=FRAME, dtype="float32", callback=incoming.read, extra_settings=shared))
         if ble:
             link = options.get("link")
             errors = stack.enter_context(link.stream(fifo, bool(options.get("preroll"))) if link
                                          else wireless.stream(fifo))
         else:
-            stack.enter_context(sd.InputStream(device=mic, channels=1, samplerate=RATE,
-                blocksize=FRAME, dtype="float32", callback=incoming.read, extra_settings=shared))
+            open_mic(mic)
         batch = []
         deadline = time.monotonic() + (20 if ble else 2)
+        heard = time.monotonic()
         while not stop.is_set():
+            # Bluetooth went quiet and the cable is in: go on over USB. The
+            # keyboard itself stops sending over Bluetooth once USB asks.
+            if ble and (errors or time.monotonic() - heard > SWITCH_S):
+                heard = time.monotonic()
+                usb = usb_microphone()
+                if usb:
+                    try:
+                        open_mic(select_device(wasapi_devices(), usb))
+                    except (sd.PortAudioError, ValueError):
+                        pass
+                    else:
+                        if link:
+                            link.release()
+                        ble, errors = False, []
+                        deadline = time.monotonic() + 2
+                        if options.get("on_source"):
+                            options["on_source"](usb)
             if errors: raise errors[0]
             if incoming.failed.is_set():
                 raise wireless.AudioError("麦克风连续丢帧或缓存已满，收音已停止")
@@ -229,6 +299,7 @@ def _capture(name, stop, options, meter, meeting, on_air, gate=None, taps=None):
                         raise wireless.AudioError("等待键盘蓝牙音频超时") from None
                     raise wireless.AudioError("所选麦克风没有返回声音") from None
                 continue
+            heard = time.monotonic()
             # The Bluetooth link resumes by itself and reports when it gives up.
             deadline = time.monotonic() + (15 if ble and options.get("link") else 2)
             try: ref = refs.get_nowait() if refs is not None else None

@@ -128,6 +128,42 @@ class Wireless(unittest.TestCase):
         player.render(out,160,None,None)
         self.assertFalse(out.any())
 
+    def test_silent_bluetooth_goes_on_over_usb(self):
+        mic = "麦克风 (EasyInput AI Microphone)"
+        plugged = []
+        opened, released, told = [], [], []
+        class Link:
+            @contextmanager
+            def stream(self, fifo, preroll):
+                for _ in range(20): fifo.put(np.full(160,.25,np.float32))
+                yield []
+            def release(self): released.append(1)
+        @contextmanager
+        def usb(device,callback,**kwargs):
+            opened.append(device)
+            for _ in range(20): callback(np.full((160,1),.5,np.float32),160,None,None)
+            yield
+        opts = dict(ns=0,echo=False,agc=False,delay=0,cable="",link=Link(),on_source=told.append)
+        with patch.object(audio,"wasapi_devices",side_effect=lambda: list(plugged)), \
+                patch.object(audio,"SWITCH_S",.3), patch.object(audio.sd,"InputStream",usb):
+            stop = threading.Event()
+            source = audio.capture(w.SOURCE,stop,opts,lambda v:None)
+            self.assertTrue((next(source)==.25).all())
+            next(source)
+            threading.Timer(.8, lambda: plugged.append((7,dict(name=mic,max_input_channels=1)))).start()
+            self.assertTrue((next(source)==.5).all())   # nothing lost its place, no error
+            stop.set()
+            list(source)
+        self.assertEqual((opened,released,told),([7],[1],[mic]))
+
+    def test_no_rescan_while_a_stream_is_open(self):
+        with patch.object(audio.sd,"_terminate") as end, patch.object(audio.sd,"_initialize") as begin:
+            with audio._stream_open():
+                self.assertFalse(audio.rescan())
+            end.assert_not_called()
+            self.assertTrue(audio.rescan())
+            end.assert_called_once(); begin.assert_called_once()
+
     def test_meeting(self):
         cable = "CABLE Input (VB-Audio Virtual Cable)"
         devices = [(2,dict(name=cable,max_output_channels=2)),

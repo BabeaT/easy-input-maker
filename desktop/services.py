@@ -30,6 +30,7 @@ RATE = 16000
 LANGUAGES = ("auto", "zh", "en", "yue", "ja", "ko")
 FLOW_ORDER = tuple(flows.FLOWS)
 WAKING_S = 0.6          # wireless and still no sound: say that the keyboard is waking up
+MIC_LOOKS = 8           # after plugging in: look this often (every 4 s) for the USB microphone
 GAP_S = 1.2             # sound stopped half way: say that it is reconnecting
 SWITCH_S = 60           # how long the knob can still swap the text just pasted
 SETTLE_S = 0.6          # wait for the knob to stop before calling the AI
@@ -209,6 +210,7 @@ class Studio:
         self.engine = None
         self.engine_state, self.engine_msg = "loading", ""
         self.engine_ready = threading.Event()
+        self.engine_started = False
         self.session = None
         self.meeting = Meeting(self)
         self.kb = dict(path=None, baseline=None, keys=None, platform=None, usb=0, busy=False, knob=None,
@@ -225,6 +227,7 @@ class Studio:
         self.play = dict(on=False, keys="off", note="")
         self.play_lock = threading.Lock()
         self.play_retry = True          # try the keyboard once per plug-in, not every 4 s
+        self.mic_looks = 0              # how often to look for the USB microphone again
         self.closed = threading.Event()
         self.lights = Lights(deps.light, lambda: self.cfg.get("lights", True))
         self.battery = dict(percent=None, usb=False, low=False)
@@ -246,9 +249,16 @@ class Studio:
         self._emit(kind, payload)
 
     # ---------- lifecycle ----------
-    def start(self):
-        self._start_engine()
+    def start(self, engine=True):
+        """``engine=False``: the window opens first; call start_engine() then."""
+        if engine:
+            self.start_engine()
         threading.Thread(target=self._housekeeping, name="studio-house", daemon=True).start()
+
+    def start_engine(self):
+        if not self.engine_started:
+            self.engine_started = True
+            self._start_engine()
 
     def _start_engine(self):
         self.engine_ready.clear()
@@ -332,16 +342,30 @@ class Studio:
                         self.kb.update(path=None, baseline=None, keys=None, knob=None)
                     self.battery_due = 0.0
                     self.play_retry = True
+                    self.mic_looks = MIC_LOOKS
                     self.emit("keyboard", self.keyboard_state())
                 self.deps.keep_link(n == 0 and bool(self.cfg.get("ble_keepalive", True)))
             except Exception:
                 pass
-            for job in (self._play_keys, self._poll_battery, self._warn_admin):
+            for job in (self._find_mic, self._play_keys, self._poll_battery, self._warn_admin):
                 try:
                     job()
                 except Exception:
                     pass
             self.closed.wait(4)
+
+    def _find_mic(self):
+        """Keep the list of microphones in step with the USB cable, so that a
+        recording never has to look. Windows needs a moment after plugging in,
+        hence a few looks; none while a microphone is in use."""
+        if not self.mic_looks or bool(self.kb["usb"]) == bool(self.deps.usb_microphone()):
+            self.mic_looks = 0
+            return
+        if self.deps.rescan():
+            self.mic_looks -= 1
+            if bool(self.kb["usb"]) == bool(self.deps.usb_microphone()):
+                self.mic_looks = 0
+            self.emit("devices", self.deps.devices())
 
     def _poll_battery(self):
         if time.monotonic() < self.battery_due or self.session or self.kb["busy"]:
@@ -487,6 +511,7 @@ class Studio:
     def start_session(self, action, from_pad=False):
         if self.session:
             return
+        self.start_engine()  # the key may come before the window is up
         if self.engine_ready.is_set() and self.engine is None:
             self._start_engine()
         target = self.deps.foreground()
@@ -621,9 +646,20 @@ class Studio:
             return self.meeting.tap(s.stop)
         source = self.source(s.from_pad)
         s.wireless = self.deps.is_wireless(source)
-        options = dict(self.audio_options(), preroll=s.from_pad and s.wireless)
+        self._show_source(s, source)
+        options = dict(self.audio_options(), preroll=s.from_pad and s.wireless,
+                       on_source=lambda name: self._switched(s, name))
         return self.deps.capture(source, s.stop, options,
                                  lambda v: self.emit("level", {"v": 0.0 if s.paused else min(1.0, v)}))
+
+    def _show_source(self, s, source):
+        via = "蓝牙" if s.wireless else "USB" if source == self.deps.usb_microphone() else "电脑"
+        self.emit("source", dict(via=via))
+
+    def _switched(self, s, name):
+        """Bluetooth broke off and the recording went on over the cable."""
+        s.wireless = False
+        self._show_source(s, name)
 
     def _record(self, s, chunks):
         """Runs on the capture thread: every chunk is on disk before anything
@@ -658,10 +694,8 @@ class Studio:
         """Tell the user when a wireless keyboard is still waking up."""
         shown = False
         while not s.stop.wait(0.1):
-            if not s.wireless:
-                continue
             since = time.monotonic() - (s.last_sound or s.started)
-            waiting = since > (GAP_S if s.last_sound else WAKING_S)
+            waiting = s.wireless and since > (GAP_S if s.last_sound else WAKING_S)
             if waiting != shown:
                 shown = waiting
                 self.emit("waking", dict(on=waiting, again=s.last_sound is not None))

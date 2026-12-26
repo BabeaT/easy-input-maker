@@ -3,19 +3,26 @@
 Run:  .venv/Scripts/pythonw.exe studio_app.py           (opens the book)
       .venv/Scripts/pythonw.exe studio_app.py --tray    (autostart: tray only)
 """
-import json
-import logging
-import os
-import sys
-import threading
 import time
-import traceback
-from logging.handlers import RotatingFileHandler
-from pathlib import Path
+
+BEGAN = time.monotonic()
+import json  # noqa: E402
+import logging  # noqa: E402
+import os  # noqa: E402
+import sys  # noqa: E402
+import threading  # noqa: E402
+import traceback  # noqa: E402
+from logging.handlers import RotatingFileHandler  # noqa: E402
+from pathlib import Path  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
-os.chdir(HERE)
 sys.path.insert(0, str(HERE))
+from wake import APP_KEY, wake_running  # noqa: E402
+
+if __name__ == "__main__" and "--tray" not in sys.argv and wake_running():
+    sys.exit(0)
+
+os.chdir(HERE)
 if "--data-dir" in sys.argv:
     index = sys.argv.index("--data-dir")
     if index + 1 == len(sys.argv):
@@ -31,9 +38,9 @@ if "--model-dir" in sys.argv:
     del sys.argv[index:index + 2]
 
 from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal, Slot  # noqa: E402
-from PySide6.QtGui import QAction, QActionGroup, QColor, QFontDatabase, QIcon, QPainter, QPixmap  # noqa: E402
+from PySide6.QtGui import QAction, QActionGroup, QColor, QFont, QFontDatabase, QIcon, QPainter, QPixmap  # noqa: E402
 from PySide6.QtNetwork import QLocalServer, QLocalSocket  # noqa: E402
-from PySide6.QtWidgets import QApplication, QFileDialog, QMainWindow, QMenu, QSystemTrayIcon  # noqa: E402
+from PySide6.QtWidgets import QApplication, QFileDialog, QMainWindow, QMenu, QSplashScreen, QSystemTrayIcon  # noqa: E402
 
 import apps  # noqa: E402
 import beats  # noqa: E402
@@ -43,9 +50,9 @@ import voice_core as core  # noqa: E402
 from capsule import Capsule  # noqa: E402
 from machine import VOICE_ACTIONS, DictationMachine  # noqa: E402
 
-VERSION = "3.0.1"
+VERSION = "3.0.2"
 FREE_WEB_MS = 60_000  # the closed book gives its web engine memory back after this
-APP_KEY = "BabeaT-Studio-2"
+ENGINE_WAIT_MS = 6_000  # load the speech models by then even if the window is not up
 FONTS = HERE / "ui" / "fonts"
 BRAND_ICON = HERE / "ui" / "brand" / "studio.ico"
 BRAND_MARK = HERE / "ui" / "brand" / "studio.png"
@@ -64,6 +71,35 @@ def setup_logging():
         log.error("unhandled %s\n%s", kind.__name__, "".join(traceback.format_tb(tb)))
     sys.excepthook = hook
     threading.excepthook = lambda a: hook(a.exc_type, a.exc_value, a.exc_traceback)
+
+
+def lap(what):
+    """Where the time goes between the double-click and a usable window."""
+    log.info("startup %.1fs %s", time.monotonic() - BEGAN, what)
+
+
+def opening_picture():
+    """Something to look at while the rest loads."""
+    pm = QPixmap(420, 180)
+    pm.fill(QColor("#141414"))
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.setRenderHint(QPainter.SmoothPixmapTransform)
+    p.fillRect(0, 0, 6, 180, QColor("#D8FF3E"))
+    p.drawPixmap(34, 50, 80, 80, QPixmap(str(BRAND_MARK)))
+    font = QFont("Microsoft YaHei UI")
+    font.setPixelSize(26)
+    font.setBold(True)
+    p.setFont(font)
+    p.setPen(QColor("#F3EEE2"))
+    p.drawText(140, 84, "BabeaT Studio")
+    font.setPixelSize(15)
+    font.setBold(False)
+    p.setFont(font)
+    p.setPen(QColor("#B9B2A4"))
+    p.drawText(140, 114, "正在打开…")
+    p.end()
+    return pm
 
 
 def load_fonts():
@@ -122,11 +158,13 @@ class Bridge(QObject):
 
 
 class StudioApp:
-    def __init__(self, qapp, show_window):
+    def __init__(self, qapp, show_window, splash=None):
         from deps_win import WinDeps
         from hotkeys import KeyHook
         from services import Studio
+        lap("code loaded")
         self.qapp = qapp
+        self.splash, self.timed = splash, False
         self.pump = Pump()
         self.deps = WinDeps(lambda state: self.pump.core.emit("link", json.dumps({"state": state})))
         self.studio = Studio(lambda k, p: self.pump.core.emit(k, json.dumps(p, ensure_ascii=False, default=str)),
@@ -156,9 +194,20 @@ class StudioApp:
         except OSError:
             log.error("keyboard hook failed")
             self.tray.showMessage("BabeaT Studio", "键盘钩子安装失败，实体键暂时不能开麦", QSystemTrayIcon.Warning)
-        self.studio.start()
+        # The models take disk and processor time the window needs first.
+        self.studio.start(engine=not show_window)
         if show_window:
+            QTimer.singleShot(ENGINE_WAIT_MS, self.opened)
             self.show_window()
+            lap("window created")
+
+    def opened(self, *_):
+        """The page is up, or is taking too long. Safe to call again."""
+        if self.splash is not None:
+            self.splash.close()
+            self.splash = None
+            lap("page ready")
+        self.studio.start_engine()
 
     # ---------- tray ----------
     def _build_tray(self):
@@ -301,6 +350,8 @@ class StudioApp:
             channel.registerObject("studio", self.bridge)
             view.page().setWebChannel(channel)
             view.setContextMenuPolicy(Qt.NoContextMenu)
+            view.page().setBackgroundColor(QColor("#141414"))  # not a white flash
+            view.loadFinished.connect(self.opened)
             view.load(QUrl.fromLocalFile(str(HERE / "ui" / "index.html")))
             self.window.setCentralWidget(view)
             self.view = view
@@ -474,6 +525,9 @@ class StudioApp:
                 c.warn("…", "没听到你说话", 1500)
             elif st == "error":
                 c.error(p.get("msg") or "听写失败")
+        elif kind == "source":
+            c.set_source(p.get("via", ""))
+            log.info("microphone: %s", p.get("via"))
         elif kind == "waking":
             if c.state == "rec":
                 c.set_waiting(("键盘重连中，刚才说的都留着" if p.get("again") else "键盘唤醒中，稍等再说") if p.get("on") else "")
@@ -513,6 +567,9 @@ class StudioApp:
             if p.get("state") == "error":
                 log.warning("model load failed pid=%s: %s", os.getpid(), p.get("msg"))
             ok = p.get("state") == "ready"
+            if ok and not self.timed:
+                self.timed = True
+                lap("models ready")
             loading = p.get("state") == "loading"
             label = "引擎就绪" if ok else "模型加载中" if loading else p.get("msg") or "模型不可用"
             self.engine_label = label
@@ -712,6 +769,12 @@ def main():
     server = QLocalServer()
     server.listen(APP_KEY)
 
+    splash = None
+    if not tray_only:
+        splash = QSplashScreen(opening_picture(), Qt.WindowStaysOnTopHint)
+        splash.show()
+        qapp.processEvents()
+        lap("splash")
     load_fonts()
     from recognizer import LIVE, FINAL
     log.info("model files at launch: live_tokens=%s final_tokens=%s pid=%s",
@@ -725,7 +788,7 @@ def main():
         log.addHandler(handler)
         log.info("model files at launch: live_tokens=%s final_tokens=%s pid=%s",
                  (LIVE / "tokens.txt").is_file(), (FINAL / "tokens.txt").is_file(), os.getpid())
-    app = StudioApp(qapp, show_window=not tray_only)
+    app = StudioApp(qapp, show_window=not tray_only, splash=splash)
 
     def on_connection():
         conn = server.nextPendingConnection()

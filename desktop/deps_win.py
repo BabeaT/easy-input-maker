@@ -53,12 +53,19 @@ class WinDeps:
     def default_source(self, from_pad=False):
         """EasyInput over USB, else over Bluetooth when the keyboard is known
         to be awake, else the Windows default microphone."""
-        usb = [m for m in self.devices()["mics"] if "EasyInput AI Microphone" in m]
-        if len(usb) == 1:
-            return usb[0]
+        usb = audio.usb_microphone()
+        if usb:
+            return usb
         if from_pad or self.link.ready:
             return wireless.SOURCE
         return audio.default_microphone() or wireless.SOURCE
+
+    def usb_microphone(self):
+        return audio.usb_microphone()
+
+    def rescan(self):
+        """See microphones plugged in or out since the last look. False: busy."""
+        return audio.rescan()
 
     def default_cable(self):
         cables = self.devices()["cables"]

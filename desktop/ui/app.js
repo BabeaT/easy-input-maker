@@ -694,6 +694,7 @@ function onEvent(kind, json) {
   else if (kind === 'meeting_level') { const l = $('#lv'); if (l) l.style.width = Math.round(Math.min(1, p.v * 1.6) * 100) + '%'; }
   else if (kind === 'keyboard') { S.kb = p; renderTop(); if (current === 'pads' || current === 'today') RENDER[current](); }
   else if (kind === 'settings') { S.settings = p; }
+  else if (kind === 'devices') { S.devices = p; if (['rules', 'live'].includes(current) && !document.querySelector('.leaf :focus, .spread :focus')) RENDER[current](); }
   else if (kind === 'battery') { S.kb.battery = p; renderTop(); }
   else if (kind === 'link') { S.kb.link = p.state; renderTop(); }
   else if (kind === 'nav') { if (B.on) { current = p.page; setMode(false); } else showTab(p.page); }

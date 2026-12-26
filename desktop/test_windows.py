@@ -49,6 +49,37 @@ class WindowsTests(unittest.TestCase):
         self.assertEqual(deps.usb_keyboards(), deps.usb_keyboards())
         deps.close()
 
+    def test_device_list_can_be_read_again(self):
+        import time
+        import audio_engine as audio
+        before = [d["name"] for _, d in audio.wasapi_devices()]
+        began = time.perf_counter()
+        self.assertTrue(audio.rescan())
+        print(f"\ntiming: reading the sound devices again took {(time.perf_counter() - began) * 1000:.0f} ms")
+        self.assertEqual([d["name"] for _, d in audio.wasapi_devices()], before)
+
+    def test_second_start_only_wakes_the_first(self):
+        import threading
+        from PySide6.QtCore import QCoreApplication
+        from PySide6.QtNetwork import QLocalServer
+        import wake
+        app = QCoreApplication.instance() or QCoreApplication([])
+        name, wake.APP_KEY = wake.APP_KEY, "BabeaT-Studio-test"
+        try:
+            self.assertFalse(wake.wake_running())
+            server = QLocalServer()
+            self.assertTrue(server.listen(wake.APP_KEY))
+            woken = []
+            thread = threading.Thread(target=lambda: woken.append(wake.wake_running()))
+            thread.start()
+            self.assertTrue(server.waitForNewConnection(3000)[0])
+            thread.join(3)
+            self.assertEqual(woken, [True])
+            server.close()
+        finally:
+            wake.APP_KEY = name
+            app.processEvents()
+
     def test_key_hook_installs_and_stops(self):
         from hotkeys import KeyHook
         hook = KeyHook(lambda *a: None, lambda: None, lambda: False)
