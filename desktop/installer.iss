@@ -22,9 +22,12 @@ OutputDir={#Root}
 OutputBaseFilename=BabeaTStudio-Setup-{#AppVersion}
 Compression=lzma2
 SolidCompression=yes
+; An update must not bring back what the user removed or switched off.
+UsePreviousTasks=no
 
 [Tasks]
-Name: desktopicon; Description: "在桌面放一个图标"
+Name: desktopicon; Description: "在桌面放一个图标"; Flags: checkedonce
+Name: autostart; Description: "开机自动放进托盘（走蓝牙开会要用）"; Flags: checkedonce
 
 [Files]
 Source: "{#Root}\dist\BabeaTStudio\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
@@ -37,10 +40,12 @@ Name: "{userprograms}\BabeaT Studio"; Filename: "{app}\BabeaTStudio.exe"
 Name: "{userdesktop}\BabeaT Studio"; Filename: "{app}\BabeaTStudio.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\setup-models.ps1"""; \
-  Description: "下载语音识别模型（约 180 MB，已有会跳过）"; Flags: postinstall waituntilterminated
+; The program itself offers the speech models and the virtual sound card.
 Filename: "{app}\BabeaTStudio.exe"; Description: "打开 BabeaT Studio"; Flags: postinstall nowait skipifsilent
 
 [Registry]
-; Written by the program itself; only removed here.
+; The program reads and changes the same value (deps_win.set_autostart).
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: "BabeaT Studio"; ValueType: string; \
+  ValueData: """{app}\BabeaTStudio.exe"" --tray"; Tasks: autostart
+; Removed with the program, whoever wrote it.
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: "BabeaT Studio"; ValueType: none; Flags: uninsdeletevalue

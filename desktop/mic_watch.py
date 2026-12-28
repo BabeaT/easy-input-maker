@@ -13,9 +13,16 @@ QUIET_S = 10.0   # programs let go of the microphone for a moment: do not hang u
 RETRY_S = 6.0    # the keyboard was asleep or away: try again this often
 
 
+def is_cable(name):
+    """The playback end of VB-CABLE. A fresh installation may still call it
+    "Speakers" in the language of Windows; the 16 channel end is another one."""
+    low = name.lower()
+    return low.startswith("cable input (vb-audio") or (low.endswith("(vb-audio virtual cable)") and "16" not in low)
+
+
 def output_name(cable):
     """The microphone other programs see for the cable Studio plays into."""
-    return cable.lower().replace("cable input", "cable output", 1)
+    return "cable output " + cable[cable.index("("):].lower()
 
 
 class Decide:

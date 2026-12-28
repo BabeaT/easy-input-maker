@@ -5,6 +5,7 @@ import threading
 import ctypes
 import time
 import wireless
+from mic_watch import is_cable
 from collections import deque
 import numpy as np
 import sounddevice as sd
@@ -66,6 +67,14 @@ VIRTUAL = ("cable output", "voicemeeter", "virtual")
 HANDS_FREE = ("hands-free", "handsfree", "免提", "ag audio")
 
 
+def default_speaker():
+    """Name of the Windows default playback device, or ""."""
+    with _pa_lock:
+        api = next((a for a in sd.query_hostapis() if a["name"] == "Windows WASAPI"), None)
+        index = api["default_output_device"] if api else -1
+        return sd.query_devices(index)["name"] if index >= 0 else ""
+
+
 def default_microphone():
     """The Windows default microphone, or the first real one. None if absent."""
     with _pa_lock:
@@ -85,7 +94,7 @@ def default_microphone():
 
 
 def select_device(devices, name, output=False):
-    if output and not name.lower().startswith("cable input (vb-audio"):
+    if output and not is_cable(name):
         raise ValueError("只允许输出到 VB-CABLE")
     field = "max_output_channels" if output else "max_input_channels"
     matches = [i for i, d in devices if d[field] and d["name"] == name]
@@ -149,7 +158,7 @@ def reference_stream():
     refs = Queue(8)
     with pa.PyAudio() as api:
         dev = api.get_default_wasapi_loopback()
-        if "cable input" in dev["name"].lower():
+        if is_cable(dev["name"].removesuffix(" [Loopback]")):
             raise ValueError("不能将虚拟通道用作回声参考")
         rate, channels = int(dev["defaultSampleRate"]), dev["maxInputChannels"]
         if rate % 100 or rate < RATE or channels < 1:

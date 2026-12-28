@@ -2,7 +2,7 @@
 
 ![BabeaT Studio](ui/brand/studio.png)
 
-Windows x64 便携包解压后启动 BabeaTStudio.exe。首次使用运行包内的 setup-models.ps1 准备本地模型，已有完整模型可继续沿用。键盘固件和客户端分开更新。
+到 [GitHub Releases](https://github.com/BabeaT/easy-input-maker/releases) 下载安装包，双击安装。第一次打开会进入 RULES 的「装机」页，按提示下载模型、安装虚拟声卡；已有完整模型会沿用。也可以下载便携包，解压后启动 BabeaTStudio.exe。键盘固件和客户端分开更新。
 
 从源码打包，在 Python 环境安装 requirements.txt 和 PyInstaller 6.22.3，再运行 build-windows.ps1。产物在仓库根目录的 build-studio。装了 Inno Setup 6 时会同时生成安装程序（installer.iss，按用户安装，不需要管理员权限，卸载不删数据）。备份、录音、密钥和模型权重均在本机数据目录管理。
 
@@ -24,6 +24,9 @@ Windows 本地 AI 语音输入法、八键配置、USB／BLE 麦克风与会议�
 - 记录：文字长期保存在本机 SQLite；录音边录边写盘，保留 24 小时后自动删除；意外退出后下次启动会找回。可按天导出 Markdown / Word。
 - 会议：会议转发与听写共用一路采集；听写期间会议端自动送静音（可关），F17 / PAD 8 切换会议静音。会议有单独的降噪和增益设置，开会时不播放提示音。
 - 自动接通：有软件从 CABLE Output 取声音时自动开播，停用约 10 秒后停；手动关掉后这一次不再自动打开；键盘没连上时每 6 秒再试（mic_watch.py，只查音频会话状态）。LIVE 页可以关。
+- 装机（RULES 页，prepare.py）：检查模型、虚拟声卡、键盘和开机启动，缺什么在旁边装。模型断点续传并核对 SHA-256；VB-CABLE 从作者官网下载，核对签名后打开它自己的安装程序。
+- 换电脑（moving.py）：导出一个 zip，含设置、词库、流程、娱乐模式和键盘声音；不含密钥、录音、文字记录和本机设备。导入前先核对整个文件并备份现状。
+- 发布：改 studio_app.py 里的 `VERSION` 并推到 `studio/p0-closed-loop`，CI 全部通过后会打包、试装、试启动，再发布到 Releases；同一版本号只发一次。软件里的「检查更新」只在点击时查询。
 - 状态：键盘灯显示录音、改稿、完成、出错；顶栏和托盘显示键盘电量，低于 15% 提醒一次。
 - 休眠：PADS 里选多久没用就休眠（5、15、30 分钟，1、2 小时，不休眠），随 SYNC 写入，需要新固件。
 - 键盘的声音：PADS 的「声音」里给开机、八个键和旋钮选 MP3 / WAV / OGG / FLAC，剪一段（开机最多 8 秒，其余 2 秒），经 USB 写入（sound_kit.py）。每次写入替换整套；键盘里的声音读不出来，所选片段留在本机 `Sounds/Keyboard`。开机声不需要新固件，按键和旋钮的声音需要。
@@ -35,7 +38,7 @@ Windows 本地 AI 语音输入法、八键配置、USB／BLE 麦克风与会议�
 纯逻辑测试可在任意系统运行：
 
 ```powershell
-& .venv/Scripts/python.exe -m unittest test_segmenter test_marks test_machine test_flows test_history test_padmap test_services test_studio_extra test_ble_link test_sound_kit test_beats test_link_tools test_workflows test_mic_watch
+& .venv/Scripts/python.exe -m unittest test_segmenter test_marks test_machine test_flows test_history test_padmap test_services test_studio_extra test_ble_link test_sound_kit test_beats test_link_tools test_workflows test_mic_watch test_new_computer
 node test_sounds.js; node test_looper.js   # 合成音色与循环录音，需要 Node
 ```
 

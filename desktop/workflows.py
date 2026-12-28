@@ -374,6 +374,33 @@ class Store:
             self.seen = None
             self.refresh()
 
+    def places(self):
+        """Current workflow, next cards and keys, for another computer."""
+        state = self._state()
+        return {k: state[k] for k in ("current", "at", "keys", "given") if k in state}
+
+    def bring(self, flows, places):
+        """Workflows from another computer. Same name: replaced, the old text
+        stays in .history. Others are left alone."""
+        with self.lock:
+            for wid, text in flows.items():
+                self.path(wid)
+                if len(text.encode("utf-8")) > MAX_BYTES:
+                    raise WorkflowError(f"流程「{wid}」太大")
+            for wid, text in flows.items():
+                self._write(self.path(wid), normal(text))
+            state = self._state()
+            fields = {}
+            for key in ("at", "keys", "given"):
+                new = places.get(key)
+                new = {k: v for k, v in new.items() if (v if key == "keys" else k) in flows} if isinstance(new, dict) else {}
+                fields[key] = dict(state.get(key) or {}) | new
+            if places.get("current") in flows:
+                fields["current"] = places["current"]
+            self._save_state(**fields)
+            self.seen = None
+            self.refresh()
+
     def assign(self, slot, wid):
         if slot not in SLOTS[1:]:
             raise WorkflowError("没有这个按键")

@@ -6,6 +6,7 @@ import wave
 import threading
 import numpy as np
 import sherpa_onnx as so
+import prepare
 
 def model_root():
     explicit_models = os.environ.get("BABEAT_MODEL_DIR")
@@ -26,8 +27,7 @@ def model_root():
 
 
 ROOT = model_root()
-FINAL = ROOT / "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09"
-LIVE = ROOT / "sherpa-onnx-x-asr-160ms-streaming-zipformer-transducer-zh-en-punct-int8-2026-06-05"
+FINAL, LIVE = ROOT / prepare.FINAL, ROOT / prepare.LIVE
 RATE = 16000
 
 

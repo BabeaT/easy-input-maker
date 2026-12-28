@@ -22,6 +22,11 @@ For project-owned material, the copyright and licensing entity is 深圳物启�
 | WeChat official account QR image | README image at `assets/readme/wechat-qr.jpg` | Copied unmodified from `CY-CHENYUE/project-flow-cy` commit `7d3ad181f65e034b7b45cff916f15cfd8fc7db74`; SHA-256 `9daa1588d879a2572aefd7dcd7327208b5bb8110f2a7f6e9a9e6e7b1615d16e3` | GPL-3.0-or-later | Preserve the CY-CHENYUE copyright, source provenance, this notice, and the GPL-3.0-or-later license text |
 | Two display fonts inside `docs/studio/06-使用教程.html` | Embedded subsets, only the characters used | ZCOOL QingKe HuangYou, Copyright 2018 The ZCOOL QingKe HuangYou Project Authors; Anton, Copyright 2020 The Anton Project Authors | SIL OFL 1.1 | Keep the copyright names inside the font data and this notice; <https://openfontlicense.org> |
 
+| Interface fonts of the Windows client | Downloaded by `desktop/setup-fonts.ps1`, not in the repository; unmodified font files inside packaged builds | Anton, Rubik Spray Paint, Rubik Wet Paint, Sedgwick Ave Display, ZCOOL QingKe HuangYou, Zhi Mang Xing, LXGW WenKai Screen | SIL OFL 1.1 | Keep the font files unmodified: copyright and license are in their name tables; <https://openfontlicense.org> |
+| Permanent Marker | As above | Font Diner | Apache-2.0 | Include `LICENSES/Apache-2.0.txt` with packaged builds |
+
+Speech models and VB-CABLE are not part of packaged builds. The client downloads the models from the sherpa-onnx releases and VB-CABLE (donationware, © VB-Audio, Vincent Burel) from the maker's site when the user asks for it, and starts the maker's own installer.
+
 `project-flow-cy` QR asset notice: Copyright (c) 2026 CY-CHENYUE. This asset is licensed under GPL-3.0-or-later. When copying, modifying, or distributing the asset or derivative versions, keep this notice and the license statement.
 
 The dependency inventory must be updated whenever a component, version, copied source file, generated asset, font, image, audio file, model, or other redistributable material is added or removed.

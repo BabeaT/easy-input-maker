@@ -23,6 +23,7 @@ Copy-Item README.md (Join-Path $bundle 'README.md')
 Copy-Item setup-models.ps1 (Join-Path $bundle 'setup-models.ps1')
 Copy-Item ../LICENSE (Join-Path $bundle 'LICENSE')
 Copy-Item ../THIRD_PARTY_NOTICES.md (Join-Path $bundle 'THIRD_PARTY_NOTICES.md')
+Copy-Item ../LICENSES (Join-Path $bundle 'LICENSES') -Recurse -Force
 $noticeDir = Join-Path $bundle 'licenses'
 New-Item -ItemType Directory -Path $noticeDir -Force | Out-Null
 $packages = & $Python -c "import sysconfig; print(sysconfig.get_path('purelib'))"

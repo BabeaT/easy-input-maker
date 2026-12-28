@@ -51,7 +51,7 @@ import workflows  # noqa: E402
 from capsule import Capsule  # noqa: E402
 from machine import VOICE_ACTIONS, DictationMachine  # noqa: E402
 
-VERSION = "3.2.0"
+VERSION = "3.3.0"
 FREE_WEB_MS = 60_000  # the closed book gives its web engine memory back after this
 ENGINE_WAIT_MS = 6_000  # load the speech models by then even if the window is not up
 FONTS = HERE / "ui" / "fonts"
@@ -404,6 +404,19 @@ class StudioApp:
         if paths:
             self.add_songs(paths)
 
+    def pick_import(self):
+        path, _ = QFileDialog.getOpenFileName(self.window, "选从另一台电脑导出的文件", str(self.deps.documents()),
+                                              "Studio 导出的文件 (*.zip)")
+
+        def run():
+            try:
+                done = dict(ok=True, **self.studio.import_all(path, VERSION))
+            except Exception as exc:
+                done = dict(ok=False, error=self.deps.message(exc, "没有导入，再试一次"))
+            self.pump.core.emit("moved", json.dumps(done, ensure_ascii=False))
+        if path:
+            threading.Thread(target=run, daemon=True).start()
+
     def set_play(self, on):
         """Writing the keyboard takes a moment, so never on the UI thread."""
         def run():
@@ -503,6 +516,9 @@ class StudioApp:
 
     # ---------- core events ----------
     def on_core(self, kind, payload_json):
+        if kind == "pick_import":
+            self.pick_import()
+            return
         if kind == "pick_songs":
             self.pick_songs()
             return
@@ -786,6 +802,19 @@ class StudioApp:
             return s.songs.list()
         if method == "workflow":
             return s.workflow(*args)
+        if method == "setup":
+            return s.setup(args[0])
+        if method == "exportAll":
+            out = s.export_all(VERSION)
+            self.deps.reveal(out["path"])
+            return dict(name=out["name"], flows=out["flows"])
+        if method == "importAll":
+            self.pump.core.emit("pick_import", "{}")
+            return True
+        if method == "checkUpdate":
+            return s.check_update(VERSION)
+        if method == "openDownloads":
+            return s.open_downloads()
         if method == "exportLog":
             return s.export_log()
         if method == "openData":

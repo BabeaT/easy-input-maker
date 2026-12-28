@@ -169,9 +169,11 @@ class RealWindows(unittest.TestCase):
         code = ("import sounddevice as sd,sys,time\n"
                 "i=[k for k,d in enumerate(sd.query_devices()) if d['name']==sys.argv[1] and 'WASAPI' in sd.query_hostapis(d['hostapi'])['name']][0]\n"
                 "s=sd.InputStream(device=i,channels=1,samplerate=16000,extra_settings=sd.WasapiSettings(auto_convert=True));s.start();print('on',flush=True);sys.stdin.readline()")
-        other = subprocess.Popen([sys.executable, "-c", code, name], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        other = subprocess.Popen([sys.executable, "-c", code, name], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         try:
-            self.assertEqual(other.stdout.readline().strip(), "on")
+            first = other.stdout.readline().strip()
+            if first != "on":
+                self.fail(first + other.communicate(timeout=10)[0])
             began = time.perf_counter()
             self.assertEqual(len(mw.users(name.lower())), 1)
             print(f"\ntiming: asking who uses the microphone took {(time.perf_counter() - began) * 1000:.0f} ms")

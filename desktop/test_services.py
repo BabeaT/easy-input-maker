@@ -117,6 +117,14 @@ class FakeDeps:
         self.entered = getattr(self, "entered", 0) + 1
         return True
 
+    def model_root(self): return self.models
+    def autostarts(self): return bool(getattr(self, "autostart", False))
+    def speaker_is_cable(self): return False
+    def open_link(self, url): self.links = getattr(self, "links", []) + [url]
+    def signer(self, path): return self.signed
+    def run_as_admin(self, path): self.ran = path; return True
+    def fetch_json(self, url): return self.releases
+
     def cable_users(self, cable): return list(getattr(self, "listening", []))
 
     def stream_chat(self, url, key, model, prompt, on_delta=None):

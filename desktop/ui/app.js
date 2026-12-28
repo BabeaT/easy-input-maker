@@ -127,6 +127,7 @@ document.addEventListener('mousedown', ev => { if (ev.target.closest('[data-term
 const LANGS = {auto: '自动', zh: '普通话', yue: '粤语', en: '英语', ja: '日语', ko: '韩语'};
 document.addEventListener('click', async ev => {
   const t = ev.target;
+  if (t.closest('#goPrep')) return PREP.open();
   if (t.closest('#reloadEngine')) { const r = await attempt(() => api('reloadEngine')); if (r) { S.engine = r; renderTop(); RENDER[current](); } return; }
   const ps = t.closest('[data-paste]');
   if (ps) { await attempt(() => api('pasteEntry', +ps.dataset.paste)); return; }
@@ -201,7 +202,7 @@ function renderToday() {
     <p class="sub">今天说了 <span class="hl">${(st.chars || 0).toLocaleString()} 个字</span>，${st.count || 0} 段。 <span class="gtag" style="font-size:22px;color:var(--rec);display:inline-block;transform:rotate(-4deg)">keep it real</span></p>
     ${list}`);
   const warns = [];
-  if (S.engine.state === 'error') warns.push(`识别模型不可用：${esc(S.engine.msg)}<br>缺文件就先运行 <b>setup-models.ps1</b>，再点下面。<br><button class="btn sm fill" id="reloadEngine" style="margin-top:4px">重新加载模型</button>`);
+  if (S.engine.state === 'error') warns.push(`识别模型不可用：${esc(S.engine.msg)}<br>缺文件就去「装机」下载；文件都在就重新加载。<br><button class="btn sm fill" id="goPrep" style="margin-top:4px">去装机</button> <button class="btn sm" id="reloadEngine" style="margin-top:4px">重新加载模型</button>`);
   if (S.settings && !S.settings.ai_key) warns.push(`还没填 DeepSeek Key，长一点的 CLEAN 和 BARS 会先贴原话。<br><button class="btn sm fill" data-go="flow" style="margin-top:4px">去 FLOW 填 Key</button>`);
   if (S.kb.platform === 'macos') warns.push(`键盘还在 <b>macOS 模式</b>，复制粘贴会变成 Win 组合键。<br><button class="btn sm fill" data-go="pads" style="margin-top:4px">去 PADS 改成 Windows</button>`);
   const eng = S.engine.state === 'ready' ? '引擎醒着 ✓' : S.engine.state === 'error' ? '引擎没起来 ✗' : '引擎热身中…';
@@ -607,7 +608,7 @@ function renderLive() {
     ${chk('auto_mic', '有软件要用麦克风时，自动接通', '会议软件或网页选了 CABLE Output，一开麦这里就开播，用完自己停')}
     ${chk('autostart', '开机自动放进托盘', '走蓝牙开会，Studio 要在后台开着')}
     <p class="sub">开会时按 PAD 1 记笔记，会议那头自动静音，松开就恢复。</p>
-    <div class="row"><span style="font:15px var(--hand)">虚拟声卡</span><select class="inp" id="cableSel" style="flex:1"><option value="">${cables ? '自动' : '没找到 VB-CABLE（先装）'}</option>${cables}</select></div>`);
+    <div class="row"><span style="font:15px var(--hand)">虚拟声卡</span><select class="inp" id="cableSel" style="flex:1"><option value="">${cables ? '自动' : '没找到，去 RULES 的「装机」里装'}</option>${cables}</select></div>`);
   fill('#liveR', `<div style="font:400 18px var(--display);letter-spacing:1px">MIX 声音处理</div>
     ${chk('meeting_mute_on_dictation', '说话记笔记时，会议自动静音', '开会时口述笔记，对方听不到')}
     ${chk('echo', '回声消除', '音箱声音进麦时再开')}
@@ -629,6 +630,7 @@ document.addEventListener('click', async ev => {
 
 /* ---------- RULES ---------- */
 function renderRules() {
+  if (PREP.page) return renderPrep();
   const st = S.settings || {}, labels = (S.catalog && S.catalog.trigger_labels) || {};
   const mode = st.trigger_mode || 'smart';
   const trig = st.triggers || {};
@@ -639,7 +641,7 @@ function renderRules() {
   const flowOpts = [['', '默认笔法'], ...Object.entries(S.flows).map(([id, f]) => [id, `${f.tag} ${f.name}`])];
   const pasteOpts = exe => [['', (S.terminals || []).includes(exe) ? '自动（Shift+Insert）' : '默认方式'], ['paste', 'Ctrl+V'], ['shift_insert', 'Shift+Insert'], ['type', '逐字输入']];
   const mics = (S.devices.mics || []).map(m => `<option ${m === st.device ? 'selected' : ''}>${esc(m)}</option>`).join('');
-  fill('#rulesL', `<div class="sp" data-splat="#FF7EB6|12|90|84|110"></div>${h2('RULES', '本子的规矩')}
+  fill('#rulesL', `<div class="sp" data-splat="#FF7EB6|12|90|84|110"></div>${h2('RULES', '本子的规矩')}${rulesSeg(false)}
     ${chk('autostart', '开机自动把本子放进托盘')}
     ${chk('sounds', '开麦 KICK，收工 SNARE（提示音）', '从默认扬声器播放，很短')}
     ${chk('lights', '键盘灯跟着听写走', '录音红、改稿黄、贴好绿、出错闪红；旧固件录音是蓝色')}
@@ -662,6 +664,7 @@ function renderRules() {
     <div style="font:400 18px var(--display);letter-spacing:1px;margin-top:14px">TAPES & ENGINE</div>
     <p class="sub">录音留 <span class="hl">1 天</span>，文字一直留着。识别全在本机（SenseVoice + Zipformer）；只有长一点的 CLEAN 和其他笔法才把文字发给 DeepSeek，录音从不离开电脑。</p>
     <div class="row"><button class="btn sm" id="openData">打开数据文件夹</button><button class="btn sm" id="exportLog">导出排查日志</button><span style="font:12px var(--ui);color:var(--ink-3)">BabeaT Studio ${esc(S.version)}</span></div>`);
+  wireRulesSeg();
   $('#modeSeg').onclick = async e => { const b = e.target.closest('button'); if (b && await setS('trigger_mode', b.dataset.m, '触发方式改好了')) renderRules(); };
   $('#pasteSel').onchange = e => setS('paste_mode', e.target.value, '上屏方式改好了');
   $('#maxSel').onchange = e => setS('max_minutes', +e.target.value, '改好了');
@@ -705,6 +708,8 @@ function onEvent(kind, json) {
   else if (kind === 'keyboard') { S.kb = p; renderTop(); if (current === 'pads' || current === 'today') RENDER[current](); }
   else if (kind === 'settings') { S.settings = p; }
   else if (kind === 'workflows') STEPS.arrived();
+  else if (kind === 'setup') PREP.news(p);
+  else if (kind === 'moved') PREP.moved(p);
   else if (kind === 'devices') { S.devices = p; if (['rules', 'live'].includes(current) && !document.querySelector('.leaf :focus, .spread :focus')) RENDER[current](); }
   else if (kind === 'battery') { S.kb.battery = p; renderTop(); }
   else if (kind === 'link') { S.kb.link = p.state; renderTop(); }
@@ -717,7 +722,7 @@ function boot() {
     Object.assign(S, {settings: b.settings, flows: b.flows, editPrompt: b.edit_prompt, today: b.today, meeting: b.meeting,
       engine: b.engine, kb: b.keyboard, devices: b.devices, catalog: b.catalog, terminals: b.terminals, version: b.version});
     renderTop(); showTab(b.nav || current); decorate(document);
-    if (b.play && b.play.on) setMode(true);
+    if (b.play && b.play.on) setMode(true); else PREP.first();
   }).catch(e => toast('启动失败：' + e.message, true));
 }
 if (window.qt && window.qt.webChannelTransport) {

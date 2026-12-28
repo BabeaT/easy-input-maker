@@ -12,6 +12,7 @@ import inserter
 import keyboard_link as board
 import mic_watch
 import padmap
+import recognizer
 import voice_core as core
 import wireless
 from recognizer import ModelError, Recognizer
@@ -48,7 +49,7 @@ class WinDeps:
         mics = [d["name"] for _, d in devs if d["max_input_channels"] and "cable output" not in d["name"].lower()]
         mics.append(wireless.SOURCE)
         cables = [d["name"] for _, d in devs
-                  if d["max_output_channels"] and d["name"].lower().startswith("cable input (vb-audio")]
+                  if d["max_output_channels"] and mic_watch.is_cable(d["name"])]
         return dict(mics=mics, cables=cables)
 
     def default_source(self, from_pad=False):
@@ -71,6 +72,62 @@ class WinDeps:
     def default_cable(self):
         cables = self.devices()["cables"]
         return cables[0] if len(cables) == 1 else ""
+
+    # ---------- what a new computer needs ----------
+    def model_root(self):
+        return recognizer.ROOT
+
+    def speaker_is_cable(self):
+        """Installing VB-CABLE can make it the default: then nothing is heard."""
+        return mic_watch.is_cable(audio.default_speaker())
+
+    def signer(self, path):
+        """Who signed a program, "" if the signature is not valid."""
+        import os
+        import subprocess
+        ask = "$s = Get-AuthenticodeSignature -LiteralPath $env:BABEAT_CHECK; if ($s.Status -eq 'Valid') { $s.SignerCertificate.Subject }"
+        shell = Path(os.environ["SystemRoot"]) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+        # PowerShell 7 leaves a module path behind that this older one cannot use.
+        env = {k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"} | {"BABEAT_CHECK": str(path)}
+        done = subprocess.run([str(shell), "-NoProfile", "-NonInteractive", "-Command", ask], capture_output=True,
+                              timeout=60, env=env, creationflags=subprocess.CREATE_NO_WINDOW)
+        return done.stdout.decode("utf-8", "replace").strip()
+
+    def run_as_admin(self, path):
+        """Show the program with administrator rights and wait until it is
+        closed. False: the user said no to Windows."""
+        import pywintypes
+        import win32con
+        import win32event
+        from win32com.shell import shell, shellcon
+        try:
+            info = shell.ShellExecuteEx(fMask=shellcon.SEE_MASK_NOCLOSEPROCESS, lpVerb="runas", lpFile=str(path),
+                                        lpDirectory=str(Path(path).parent), nShow=win32con.SW_SHOWNORMAL)
+        except pywintypes.error as exc:
+            if exc.winerror == 1223:
+                return False
+            raise
+        win32event.WaitForSingleObject(info["hProcess"], win32event.INFINITE)
+        return True
+
+    def autostarts(self):
+        import winreg
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as key:
+                return bool(winreg.QueryValueEx(key, RUN_NAME)[0])
+        except OSError:
+            return False
+
+    def open_link(self, url):
+        import os
+        if url.startswith(("https://", "ms-settings:")):
+            os.startfile(url)
+
+    def fetch_json(self, url):
+        import json
+        import urllib.request
+        with urllib.request.urlopen(url, timeout=15) as answer:
+            return json.loads(answer.read(4_000_000))
 
     def cable_users(self, cable):
         """Names of the programs listening to the virtual cable right now."""

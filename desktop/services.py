@@ -6,6 +6,8 @@ tested with fakes. ``emit(kind, payload)`` is called from worker threads; the
 UI layer must marshal it to its own thread. User text is never logged.
 """
 import queue
+import re
+import shutil
 import threading
 import time
 import wave
@@ -20,7 +22,9 @@ import exporter
 import flows
 import link_trace
 import mic_watch
+import moving
 import padmap
+import prepare
 import segmenter
 import sound_kit
 import terms
@@ -34,6 +38,8 @@ LANGUAGES = ("auto", "zh", "en", "yue", "ja", "ko")
 FLOW_ORDER = tuple(flows.FLOWS)
 WAKING_S = 0.6          # wireless and still no sound: say that the keyboard is waking up
 MIC_LOOKS = 8           # after plugging in: look this often (every 4 s) for the USB microphone
+RELEASES_API = "https://api.github.com/repos/BabeaT/easy-input-maker/releases?per_page=30"
+DOWNLOADS = "https://github.com/BabeaT/easy-input-maker/releases"
 PICK_S = 20.0           # a held workflow key without any turn is forgotten
 LOG_LINES = 400         # how much of our own log goes into an exported one
 GAP_S = 1.2             # sound stopped half way: say that it is reconnecting
@@ -149,7 +155,7 @@ class Meeting:
         source = s.source(from_pad=True)  # a meeting is about the keyboard microphone
         opts = s.audio_options(meeting=True)
         if not opts.get("cable"):
-            raise StudioError("没找到 VB-CABLE，请先安装并在 LIVE 页选择 CABLE Input")
+            raise StudioError("没找到虚拟声卡 VB-CABLE，先去 RULES 的「装机」里安装")
         self.stop_event = threading.Event()
         self.running, self.on_air, self.auto = True, False, auto
 
@@ -234,7 +240,11 @@ class Studio:
         self.beats = beats.Store(Path(data_dir or core.DATA) / "Beats")
         self.songs = beats.Songs(Path(data_dir or core.DATA) / "Beats")
         self.sessions = beats.Sessions(Path(data_dir or core.DATA) / "Beats")
-        self.steps = workflows.Store(Path(data_dir or core.DATA) / "Workflows")
+        self.root = Path(data_dir or core.DATA)
+        self.steps = workflows.Store(self.root / "Workflows")
+        self.job = None                 # preparing this computer: dict(id, done, total, what)
+        self.job_stop, self.job_note = threading.Event(), {}
+        self.look_again = False         # the housekeeping thread reads the sound devices anew
         self.pick, self.pick_since, self.pasting_step = None, 0.0, False
         try:
             self.steps.seed()
@@ -289,6 +299,7 @@ class Studio:
     def close(self):
         self.closed.set()
         self.kit_cancel.set()
+        self.job_stop.set()
         if self.play["on"]:
             self.set_play(False)
         if self.beat_out:
@@ -318,7 +329,7 @@ class Studio:
                 break
             except Exception as exc:
                 self.engine_state = "error"
-                self.engine_msg = self.deps.message(exc, "模型加载失败，请运行 setup-models.ps1")
+                self.engine_msg = self.deps.message(exc, "模型加载失败，去 RULES 的「装机」里检查")
             # A virus scanner or a full memory often clears up in seconds.
             if wait is None or self.closed.wait(wait):
                 break
@@ -378,6 +389,9 @@ class Studio:
         """Keep the list of microphones in step with the USB cable, so that a
         recording never has to look. Windows needs a moment after plugging in,
         hence a few looks; none while a microphone is in use."""
+        if self.look_again and self.deps.rescan():
+            self.look_again = False
+            self.emit("devices", self.deps.devices())
         if not self.mic_looks or bool(self.kb["usb"]) == bool(self.deps.usb_microphone()):
             self.mic_looks = 0
             return
@@ -1110,6 +1124,151 @@ class Studio:
         out.write_text(body.replace(str(Path.home()), "~"), encoding="utf-8")
         self.deps.reveal(out)
         return {"name": out.name, "keyboard": note.startswith("键盘记录 ")}
+
+    # ---------- a new computer ----------
+    def setup_state(self):
+        """What this computer has and lacks, for the page."""
+        def look(ask, fallback):
+            try:
+                return ask()
+            except Exception:
+                return fallback
+        lacks = look(lambda: prepare.missing(self.deps.model_root()), [])
+        cables = look(lambda: self.deps.devices()["cables"], [])
+        auto = look(self.deps.autostarts, bool(self.cfg.get("autostart")))
+        if auto != bool(self.cfg.get("autostart")):  # set by the installer, or removed in Windows
+            self.cfg["autostart"] = auto
+            core.save(self.cfg)
+        return dict(models=not lacks, cable=bool(cables), autostart=auto,
+                    speaker_is_cable=look(self.deps.speaker_is_cable, False),
+                    usb=self.kb["usb"], link=self.deps.link_state(),
+                    key=bool(look(lambda: self.deps.read_key(self.cfg.get("ai_url") or flows.DEFAULT_URL), None)),
+                    job=self.job, notes=dict(self.job_note), seen=bool(self.cfg.get("onboarded")))
+
+    def _setup_job(self, name, work):
+        if self.job:
+            raise StudioError("上一项还没做完")
+        self.job_stop.clear()
+        self.job_note.pop(name, None)
+        self.job = dict(id=name, done=0, total=0, what="准备")
+        shown = [0.0]
+
+        def progress(done, total, what):
+            now = time.monotonic()
+            changed = what != self.job["what"]
+            self.job = dict(id=name, done=done, total=total, what=what)
+            if changed or now - shown[0] > 0.3:
+                shown[0] = now
+                self.emit("setup", self.job)
+
+        def run():
+            note = ""
+            try:
+                note = work(progress) or ""
+            except prepare.Stopped:
+                note = "停下了，下载好的部分还在"
+            except (prepare.PrepareError, StudioError) as exc:
+                note = str(exc)
+            except Exception as exc:
+                note = f"没做成（{type(exc).__name__}），再试一次"
+            self.job_note[name], self.job = note, None
+            self.emit("setup", None)
+        threading.Thread(target=run, name="studio-setup", daemon=True).start()
+
+    def _get_models(self, progress):
+        prepare.get_models(self.deps.model_root(), progress, self.job_stop.is_set)
+        if self.session or not self.engine_ready.is_set():
+            return "装好了，重启 Studio 后生效"
+        self.engine = None  # it may be running with only one of the two
+        self._start_engine()
+        return "装好了，正在加载"
+
+    def _get_cable(self, progress):
+        setup = prepare.get_cable(self.root / "Setup", progress, self.job_stop.is_set)
+        try:
+            progress(0, 0, "核对签名")
+            if prepare.CABLE_SIGNER not in self.deps.signer(setup).upper():
+                raise prepare.PrepareError("安装包的签名不对，没有运行。点「去官网」自己下载")
+            progress(0, 0, "等你在安装窗口里点 Install Driver")
+            if not self.deps.run_as_admin(setup):
+                return "你没有允许安装，想装的时候再点一次"
+        finally:
+            shutil.rmtree(setup.parent, ignore_errors=True)
+        self.look_again = True
+        for _ in range(20):  # PortAudio must be asked from that one thread
+            if not self.look_again or self.closed.wait(0.5):
+                break
+        return "装好了，重启一次电脑更稳" if self.deps.devices()["cables"] else "如果刚才装完了，重启电脑后这里会打勾"
+
+    def setup(self, op):
+        links = {"cable_page": prepare.CABLE_PAGE, "sound": "ms-settings:sound", "bluetooth": "ms-settings:bluetooth"}
+        if op == "models":
+            self._setup_job(op, self._get_models)
+        elif op == "cable":
+            if self.meeting.running or self.session:
+                raise StudioError("先停下会议和听写，再装虚拟声卡")
+            self._setup_job(op, self._get_cable)
+        elif op == "stop":
+            self.job_stop.set()
+        elif op == "by_hand":
+            folder = Path(self.deps.model_root())
+            folder.mkdir(parents=True, exist_ok=True)
+            for name in prepare.missing(folder):
+                self.deps.open_link(prepare.RELEASES + name + ".tar.bz2")
+            self.deps.reveal(folder)
+        elif op == "seen":
+            self.set_setting("onboarded", True)
+        elif op in links:
+            self.deps.open_link(links[op])
+        elif op != "look":
+            raise StudioError("未知操作")
+        return self.setup_state()
+
+    def export_all(self, version, path=None):
+        path = path or self.deps.documents() / "BabeaT" / time.strftime("BabeaT搬家-%Y%m%d-%H%M%S.zip")
+        out = moving.export(path, self.root, self.cfg, self.steps, version)
+        return out | {"path": str(path)}
+
+    def import_all(self, path, version):
+        """The file is checked first and the present state saved; then this
+        computer takes over what is in it."""
+        if self.session or self.kit_job or self.play["on"]:
+            raise StudioError("先停下听写、写声音和娱乐模式，再导入")
+        new = moving.read(path)
+        good, left = moving.good_settings(new["settings"])
+        for wid in new["flows"]:
+            self.steps.path(wid)
+        backup = self.root / "Backups" / time.strftime("导入前-%Y%m%d-%H%M%S.zip")
+        moving.export(backup, self.root, self.cfg, self.steps, version)
+        for key, value in good.items():
+            try:
+                self.set_setting(key, value)
+            except Exception:
+                left += 1
+        self.steps.bring(new["flows"], new["places"])
+        moving.write_files(self.root, new["files"])
+        self.beats = beats.Store(self.root / "Beats")
+        self.sessions = beats.Sessions(self.root / "Beats")
+        with self.kit_lock:
+            self.kit = sound_kit.Kit(self.root / "Sounds" / "Keyboard")
+        self.emit("workflows", {})
+        return dict(settings=len(good), flows=len(new["flows"]), left=left, backup=backup.name)
+
+    def check_update(self, version):
+        """Only when the user asks. Newest published Studio, or None."""
+        def number(text):
+            return tuple(int(n) for n in re.findall(r"\d+", text)[:3])
+        try:
+            found = self.deps.fetch_json(RELEASES_API)
+            tags = [r["tag_name"] for r in found if str(r.get("tag_name", "")).startswith("studio-v") and not r.get("draft")]
+        except Exception:
+            raise StudioError("没连上 GitHub，过一会儿再试") from None
+        newest = max(tags, key=number, default=None)
+        fresh = bool(newest) and number(newest) > number(version)
+        return dict(new=fresh, version=newest.removeprefix("studio-v") if newest else version)
+
+    def open_downloads(self):
+        self.deps.open_link(DOWNLOADS)
 
     def copy_entry(self, entry_id):
         e = self.history.get(entry_id)
