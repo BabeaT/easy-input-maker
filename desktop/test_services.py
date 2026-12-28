@@ -117,6 +117,8 @@ class FakeDeps:
         self.entered = getattr(self, "entered", 0) + 1
         return True
 
+    def cable_users(self, cable): return list(getattr(self, "listening", []))
+
     def stream_chat(self, url, key, model, prompt, on_delta=None):
         if self.ai is None:
             raise TimeoutError("slow")

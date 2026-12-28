@@ -10,6 +10,7 @@ import ble_link
 import flows
 import inserter
 import keyboard_link as board
+import mic_watch
 import padmap
 import voice_core as core
 import wireless
@@ -70,6 +71,11 @@ class WinDeps:
     def default_cable(self):
         cables = self.devices()["cables"]
         return cables[0] if len(cables) == 1 else ""
+
+    def cable_users(self, cable):
+        """Names of the programs listening to the virtual cable right now."""
+        pids = mic_watch.users(mic_watch.output_name(cable)) or []
+        return sorted({inserter._process_facts(pid)[0].removesuffix(".exe") or "?" for pid in pids})
 
     # ---------- desktop ----------
     def foreground(self):

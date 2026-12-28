@@ -600,9 +600,12 @@ function renderLive() {
   const cables = (S.devices.cables || []).map(c => `<option ${c === st.cable ? 'selected' : ''}>${esc(c)}</option>`).join('');
   fill('#liveL', `<div class="sp" data-splat="#FF3B2F|14|86|80|130"></div>${h2('LIVE', '会议')}
     <p class="sub">键盘麦克风降噪后送进会议；喇叭还是你的蓝牙音箱。</p>
-    <div class="onair ${m.on ? 'on' : ''}" id="onair" style="margin:14px 0 10px"><span class="box">ON AIR</span><div><div style="font:16px var(--hand)">${m.on ? (m.muted ? '已静音 · 按 PAD 8 或下面的按钮恢复' : m.on_air ? '正在送进会议 · 按 PAD 8 静音' : '正在连接麦克风和虚拟声卡…') : '点灯牌开播'}</div><div class="meter"><i id="lv"></i></div></div></div>
+    <div class="onair ${m.on ? 'on' : ''}" id="onair" style="margin:14px 0 10px"><span class="box">ON AIR</span><div><div style="font:16px var(--hand)">${m.on ? (m.muted ? '已静音 · 按 PAD 8 或下面的按钮恢复' : m.on_air ? '正在送进会议 · 按 PAD 8 静音' : '正在连接麦克风和虚拟声卡…') : m.users && m.users.length ? '这次先关着，点灯牌重新开播' : st.auto_mic ? '待命中，有软件用麦克风就自动开播' : '点灯牌开播'}</div><div class="meter"><i id="lv"></i></div></div></div>
     ${m.on ? `<button class="btn sm" id="muteBtn">${m.muted ? '取消静音' : '会议静音'}</button>` : ''}
     <div class="route"><span class="n hot">键盘麦克风</span><span class="ar">→</span><span class="n hot">Studio 降噪</span><span class="ar">→</span><span class="n">CABLE Output</span><span class="ar">→</span><span class="n">腾讯会议</span><span class="ar">→</span><span class="n">蓝牙音箱 🔊</span></div>
+    ${m.users && m.users.length ? `<p class="sub">正在用麦克风：<b>${m.users.map(esc).join('、')}</b></p>` : ''}
+    ${chk('auto_mic', '有软件要用麦克风时，自动接通', '会议软件或网页选了 CABLE Output，一开麦这里就开播，用完自己停')}
+    ${chk('autostart', '开机自动放进托盘', '走蓝牙开会，Studio 要在后台开着')}
     <p class="sub">开会时按 PAD 1 记笔记，会议那头自动静音，松开就恢复。</p>
     <div class="row"><span style="font:15px var(--hand)">虚拟声卡</span><select class="inp" id="cableSel" style="flex:1"><option value="">${cables ? '自动' : '没找到 VB-CABLE（先装）'}</option>${cables}</select></div>`);
   fill('#liveR', `<div style="font:400 18px var(--display);letter-spacing:1px">MIX 声音处理</div>
@@ -611,8 +614,8 @@ function renderLive() {
     <table class="trig"><tr><td></td><td>降噪</td><td>自动增益</td></tr>
       ${[['会议', 'meeting_ns', 'meeting_agc'], ['听写', 'ns', 'agc']].map(([name, n, a]) => `<tr><td>${name}</td><td><select class="inp" data-num="${n}">${ns.map((x, i) => `<option value="${i}" ${+st[n] === i ? 'selected' : ''}>${x}</option>`).join('')}</select></td><td>${chk(a, st[a] ? '开' : '关')}</td></tr>`).join('')}</table>
     <p style="font:12px var(--ui);color:var(--ink-3)">腾讯会议、Zoom 自己也会降噪和调音量，两边都开重了，声音会发闷、忽大忽小。会议默认轻度、不加增益。下次开播 / 开麦生效。</p>
-    <div style="font:400 18px var(--display);letter-spacing:1px;margin-top:10px">腾讯会议这样设</div>
-    <p class="sub">1. 麦克风选 <b>CABLE Output</b><br>2. 扬声器保持 <b>蓝牙音箱</b><br>3. <span style="color:var(--rec)">别选</span>音箱自带的麦克风 / 耳机，不然音箱会变成电话音质<br>4. 不想经过 Studio：直接选 <b>EasyInput AI Microphone</b>（没有听写静音）<br>5. 声音还是发闷：把上面「会议」的降噪改成关闭，只留会议软件自己的降噪<br>6. 会议进行中，开麦和收工的提示音会自动关掉</p>`);
+    <div style="font:400 18px var(--display);letter-spacing:1px;margin-top:10px">腾讯会议、浏览器这样设</div>
+    <p class="sub">1. 麦克风选 <b>CABLE Output</b>，只用选一次，插线和蓝牙都不用再换<br>2. 扬声器保持 <b>蓝牙音箱</b><br>3. <span style="color:var(--rec)">别选</span>音箱自带的麦克风 / 耳机，不然音箱会变成电话音质<br>4. 插着 USB、不想经过 Studio：直接选 <b>EasyInput AI Microphone</b>（没有听写静音）<br>5. 声音还是发闷：把上面「会议」的降噪改成关闭，只留会议软件自己的降噪<br>6. 会议进行中，开麦和收工的提示音会自动关掉</p>`);
   $('#onair').onclick = async () => { const r = await attempt(() => api('meeting', !S.meeting.on)); if (r) { S.meeting = r; renderTop(); renderLive(); } };
   const mb = $('#muteBtn'); if (mb) mb.onclick = async () => { const r = await attempt(() => api('mute')); if (r) { S.meeting = r; renderTop(); renderLive(); } };
   $('#cableSel').onchange = e => setS('cable', e.target.value, '虚拟声卡存好了');

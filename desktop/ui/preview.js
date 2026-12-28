@@ -50,7 +50,7 @@
       rules: '扣得克斯 => Codex\n巴比特 => BabeaT', prompts: {}, onboarded: true,
       triggers: {F13: 'voice', F14: 'bars', F15: 'edit', F16: 'again', F17: 'mute', F18: 'pause', F19: 'flow_prev', F20: 'flow_next', F21: 'step', F22: 'step_b', F24: 'step_c', RWIN: 'voice', RALT: 'voice'},
       ai_url: 'https://api.deepseek.com/chat/completions', ai_model: 'deepseek-chat', ai_key: false,
-      terms: 'BabeaT\nDeepSeek\n张姗', local_max_chars: 30, asr_language: 'auto', lights: true, ble_keepalive: true, knob_enter: true, meeting_ns: 1, meeting_agc: false,
+      terms: 'BabeaT\nDeepSeek\n张姗', local_max_chars: 30, asr_language: 'auto', lights: true, ble_keepalive: true, knob_enter: true, auto_mic: true, meeting_ns: 1, meeting_agc: false,
       apps: {'wechat.exe': {flow: 'dm', paste: null}}, recent_apps: ['wechat.exe', 'code.exe', 'windowsterminal.exe']},
     meeting: {on: false, on_air: false, muted: false},
     snd: {boot: 'factory', slots: {key1: {name: 'kick-808', ms: 420}, press: {name: 'vinyl-scratch', ms: 610}}},
@@ -81,7 +81,7 @@
 
   const soundState = () => Object.assign({used: 42435, max: 524288, problem: null, keys: Object.keys(S2.snd.slots).some(k => k !== 'boot'), written: false, pending: true, job: null}, S2.snd);
   const API = {
-    boot: () => ({version: '3.1.0 · 浏览器预览', terminals: ['windowsterminal.exe'], nav: location.hash.slice(1) || null, engine: {state: 'ready', msg: ''},
+    boot: () => ({version: '3.2.0 · 浏览器预览', terminals: ['windowsterminal.exe'], nav: location.hash.slice(1) || null, engine: {state: 'ready', msg: ''},
       settings: S2.settings, flows: FLOWS, edit_prompt: '按照我的口头指令修改下面这段文字。只返回修改后的完整文字，不要解释。\n指令：{{voice}}\n文字：\n{{selection}}',
       meeting: S2.meeting, keyboard: S2.kb, today: today(),
       devices: {mics: ['EasyInput AI Microphone', '麦克风阵列 (Realtek)', 'BabeaT Studio · 蓝牙键盘麦克风'], cables: ['CABLE Input (VB-Audio Virtual Cable)']},

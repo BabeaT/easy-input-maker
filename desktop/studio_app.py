@@ -51,7 +51,7 @@ import workflows  # noqa: E402
 from capsule import Capsule  # noqa: E402
 from machine import VOICE_ACTIONS, DictationMachine  # noqa: E402
 
-VERSION = "3.1.0"
+VERSION = "3.2.0"
 FREE_WEB_MS = 60_000  # the closed book gives its web engine memory back after this
 ENGINE_WAIT_MS = 6_000  # load the speech models by then even if the window is not up
 FONTS = HERE / "ui" / "fonts"
@@ -185,6 +185,7 @@ class StudioApp:
         self.freer.timeout.connect(self.free_window)
         self.takeover = True
         self.tray_state = "off"
+        self.mic_shown = False
         self._build_tray()
         self.hook = KeyHook(lambda a, d, vk: self.pump.key.emit(a, d, vk), lambda: self.pump.escape.emit(),
                             lambda: self.studio.session is not None or self.studio.pick is not None)
@@ -602,6 +603,10 @@ class StudioApp:
                 self.set_tray(self.idle_tray_state())
         elif kind == "meeting":
             self.meet_action.setChecked(bool(p.get("on")))
+            on_air = bool(p.get("auto") and p.get("on_air"))
+            if on_air and not self.mic_shown and not self.studio.session:
+                c.done("会议麦克风已接通" + (" · 静音中" if p.get("muted") else ""))
+            self.mic_shown = on_air
             if p.get("error"):
                 self.tray.showMessage("BabeaT Studio", p["error"], QSystemTrayIcon.Warning)
             if self.tray_state in ("off", "ready", "live"):

@@ -19,6 +19,7 @@ import beats
 import exporter
 import flows
 import link_trace
+import mic_watch
 import padmap
 import segmenter
 import sound_kit
@@ -129,6 +130,7 @@ class Meeting:
         self.running = False
         self.on_air = False
         self.muted = False
+        self.auto = False               # on because a program wants the microphone
         self.taps = []
         self.stop_event = threading.Event()
         self.thread = None
@@ -138,7 +140,7 @@ class Meeting:
             return True
         return bool(self.studio.session) and self.studio.cfg.get("meeting_mute_on_dictation", True)
 
-    def start(self):
+    def start(self, auto=False):
         if self.running and self.stop_event.is_set() and self.thread:
             self.thread.join(3)  # previous meeting still shutting down
         if self.running:
@@ -149,7 +151,7 @@ class Meeting:
         if not opts.get("cable"):
             raise StudioError("没找到 VB-CABLE，请先安装并在 LIVE 页选择 CABLE Input")
         self.stop_event = threading.Event()
-        self.running, self.on_air = True, False
+        self.running, self.on_air, self.auto = True, False, auto
 
         def ready():
             self.on_air = True
@@ -168,9 +170,14 @@ class Meeting:
                     pass
             except Exception as exc:
                 error = s.deps.message(exc, "会议转发中断，请检查麦克风和 VB-CABLE")
+                s.mic_wish.failed(time.monotonic())
             finally:
                 self.running = self.on_air = False
-                s.emit("meeting", dict(s.meeting_state(), error=error))
+                state = dict(s.meeting_state(), error=error)
+                if auto and error:  # tried again by itself; tell the user once
+                    state["error"] = None if s.mic_told else f"有软件要用麦克风，但没接上：{error}。按一下键盘唤醒它，会自动再试"
+                    s.mic_told = True
+                s.emit("meeting", state)
 
         self.thread = threading.Thread(target=run, name="studio-meeting", daemon=True)
         self.thread.start()
@@ -217,6 +224,7 @@ class Studio:
         self.engine_started = False
         self.session = None
         self.meeting = Meeting(self)
+        self.mic_wish, self.mic_users, self.mic_told = mic_watch.Decide(), [], False
         self.kb = dict(path=None, baseline=None, keys=None, platform=None, usb=0, busy=False, knob=None,
                        sleep=None, studio_fw=None)
         self.kit = sound_kit.Kit(Path(data_dir or core.DATA) / "Sounds" / "Keyboard")
@@ -265,6 +273,7 @@ class Studio:
         if engine:
             self.start_engine()
         threading.Thread(target=self._housekeeping, name="studio-house", daemon=True).start()
+        threading.Thread(target=self._watch_mic, name="studio-mic-watch", daemon=True).start()
 
     def start_engine(self):
         if not self.engine_started:
@@ -431,7 +440,7 @@ class Studio:
                    "autostart", "max_minutes", "meeting_mute_on_dictation", "device", "cable", "ns",
                    "agc", "echo", "delay", "rules", "ai_url", "ai_model", "prompts", "onboarded",
                    "terms", "local_max_chars", "asr_language", "apps", "lights", "ble_keepalive",
-                   "meeting_ns", "meeting_agc", "knob_enter"}
+                   "meeting_ns", "meeting_agc", "knob_enter", "auto_mic"}
         if key not in allowed:
             raise StudioError("未知设置")
         if key == "rules":
@@ -503,7 +512,7 @@ class Studio:
         keys = ("trigger_mode", "default_flow", "paste_mode", "auto_enter", "sounds", "autostart",
                 "max_minutes", "meeting_mute_on_dictation", "device", "cable", "ns", "agc", "echo",
                 "delay", "rules", "prompts", "onboarded", "terms", "local_max_chars", "asr_language",
-                "apps", "recent_apps", "lights", "ble_keepalive", "meeting_ns", "meeting_agc", "knob_enter")
+                "apps", "recent_apps", "lights", "ble_keepalive", "meeting_ns", "meeting_agc", "knob_enter", "auto_mic")
         out = {k: self.cfg.get(k) for k in keys}
         out["triggers"] = self.triggers()
         out["ai_url"] = self.cfg.get("ai_url") or flows.DEFAULT_URL
@@ -1139,15 +1148,44 @@ class Studio:
     # ---------- meeting ----------
     def meeting_state(self):
         m = self.meeting
-        return dict(on=m.running, on_air=m.on_air, muted=m.muted)
+        return dict(on=m.running, on_air=m.on_air, muted=m.muted, auto=m.running and m.auto, users=self.mic_users)
 
     def set_meeting(self, on):
         if on:
             if self.kit_job:
                 raise StudioError("正在给键盘写声音，写完再开会议")
+            self.meeting.auto = False  # from now on only the user ends it
             self.meeting.start()
         else:
             self.meeting.stop()
+        self.mic_wish.switched(on, bool(self.mic_users))
+
+    def _watch_mic(self):
+        while not self.closed.wait(1):
+            try:
+                self._mic_step()
+            except Exception:
+                self.closed.wait(9)  # no audio service right now
+
+    def _mic_step(self):
+        """Go on air when a program starts to listen, off when it is done."""
+        wanted = self.cfg.get("auto_mic", True)
+        cable = wanted and (self.cfg.get("cable") or self.deps.default_cable())
+        users = self.deps.cable_users(cable) if cable else []
+        m = self.meeting
+        if users != self.mic_users:
+            self.mic_users = users
+            self.emit("meeting", self.meeting_state())
+        what = self.mic_wish.step(time.monotonic(), bool(users), m.running, m.auto)
+        # A dictation has the microphone, or is reading from the meeting.
+        if not what or self.session or self.kit_job:
+            return
+        if what == "start":
+            m.start(auto=True)
+            return
+        if what == "stop":
+            m.stop()
+        m.muted, self.mic_told = False, False  # the next call starts fresh
 
     def toggle_mute(self):
         self.meeting.muted = not self.meeting.muted

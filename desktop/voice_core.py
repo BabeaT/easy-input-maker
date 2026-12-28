@@ -23,7 +23,8 @@ DEFAULTS = dict(keys=["听写", "润色", "翻译", "自定义", "未绑定", "�
                 asr_language="auto",      # auto / zh / en / yue / ja / ko
                 apps={}, recent_apps=[],  # per-app {exe: {flow, paste}}
                 lights=True, ble_keepalive=True,
-                meeting_ns=1, meeting_agc=False)
+                meeting_ns=1, meeting_agc=False,
+                auto_mic=True)            # feed VB-CABLE whenever a program listens to it
 PRESETS = {"润色": "修正错字、标点和口头禅。保留原意及技术名词，只返回正文。\n{{voice}}",
            "翻译": "将以下内容翻译成英文，仅返回译文。\n{{voice}}"}
 PRESETS.update({name: instruction + "\n{{voice}}" for name,instruction in [
