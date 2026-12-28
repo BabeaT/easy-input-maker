@@ -92,6 +92,14 @@ jobs:
             $cert = (Get-AuthenticodeSignature $cat.FullName).SignerCertificate
             if ($cert) { $file = "$($cat.FullName).cer"; [IO.File]::WriteAllBytes($file, $cert.Export('Cert')); certutil -addstore TrustedPublisher $file | Out-Null }
           }
+          # Windows Server denies the microphone to programs; allow it here.
+          foreach ($hive in 'HKLM:', 'HKCU:') {
+            $store = "$hive/SOFTWARE/Microsoft/Windows/CurrentVersion/CapabilityAccessManager/ConsentStore/microphone"
+            foreach ($key in $store, "$store/NonPackaged") {
+              if (Test-Path $key) { "::notice::$key was $((Get-ItemProperty $key).Value)" } else { New-Item $key -Force | Out-Null }
+              Set-ItemProperty $key Value Allow
+            }
+          }
           Start-Service Audiosrv
           Start-Process $setup -ArgumentList '-i','-h' -WorkingDirectory $dir -Wait
           Start-Sleep 5

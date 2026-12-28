@@ -173,7 +173,8 @@ class RealWindows(unittest.TestCase):
         try:
             first = other.stdout.readline().strip()
             if first != "on":
-                self.fail(first + other.communicate(timeout=10)[0])
+                shown = [(d["name"], d["hostapi"], d["max_input_channels"], d["default_samplerate"]) for d in sd.query_devices()]
+                self.fail(f"{other.communicate(timeout=10)[0][-300:]}\n{shown}")
             began = time.perf_counter()
             self.assertEqual(len(mw.users(name.lower())), 1)
             print(f"\ntiming: asking who uses the microphone took {(time.perf_counter() - began) * 1000:.0f} ms")
