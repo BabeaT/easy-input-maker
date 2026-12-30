@@ -3,7 +3,6 @@ Windows the real hook with keys sent by this test."""
 import os
 import sys
 import tempfile
-import threading
 import time
 import unittest
 from pathlib import Path
@@ -150,24 +149,42 @@ class RealHook(unittest.TestCase):
         self.assertEqual(keys, [("voice", True, self.F20), ("voice", False, self.F20)])
         self.press(self.F19)
         self.assertTrue(wait(lambda: hook.last_typed > began, 5))
-        # Another thread presses keys while this one never lets Python go on.
-        worst = []
-
-        def type_on():
-            for _ in range(20):
-                t = time.perf_counter()
-                self.press(self.F19)
-                worst.append(time.perf_counter() - t)
-        nap = ctypes.PyDLL("kernel32").Sleep    # PyDLL keeps the interpreter lock
-        thread = threading.Thread(target=type_on)
-        thread.start()
-        for _ in range(5):
-            nap(100)
-        thread.join(20)
-        print(f"timing: a key press took at most {max(worst) * 1000:.0f} ms with the lock held for 100 ms at a time")
+        ours = self.worst_key_press()
         process = hook.process
         hook.stop()
         self.assertTrue(wait(lambda: process.poll() is not None, 5))
+        from hotkeys import KeyHook             # for comparison: the hook in the busy program
+        local = KeyHook(lambda *a: None, lambda: None, lambda: False)
+        local.injected = True
+        local.start()
+        inside = self.worst_key_press()
+        local.stop()
+        print(f"timing: while this program is busy a key press takes up to {ours:.0f} ms, with the hook inside it {inside:.0f} ms")
+        self.assertLess(ours, 60)
+
+    # Another program types; Python here is stuck for 100 ms at a time.
+    TYPIST = """
+import ctypes, time
+print("up", flush=True)
+worst, end = 0, time.perf_counter() + 1.5
+while time.perf_counter() < end:
+    for flags in (0, 2):
+        t = time.perf_counter()
+        ctypes.windll.user32.keybd_event(0x82, 0, flags, 0)
+        worst = max(worst, time.perf_counter() - t)
+    time.sleep(.01)
+print(worst * 1000)
+"""
+
+    def worst_key_press(self):
+        import ctypes
+        import subprocess
+        nap = ctypes.PyDLL("kernel32").Sleep    # PyDLL keeps the interpreter lock
+        typist = subprocess.Popen([sys.executable, "-c", self.TYPIST], stdout=subprocess.PIPE, text=True)
+        typist.stdout.readline()
+        while typist.poll() is None:
+            nap(100)
+        return float(typist.communicate()[0])
 
 
 if __name__ == "__main__":
