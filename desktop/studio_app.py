@@ -18,7 +18,7 @@ import traceback  # noqa: E402
 from logging.handlers import RotatingFileHandler  # noqa: E402
 from pathlib import Path  # noqa: E402
 
-VERSION = "3.3.0"
+VERSION = "3.4.0"
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from wake import APP_KEY, claim, stop_running  # noqa: E402
