@@ -45,12 +45,13 @@ class Hook:
     last_typed = 0.0
     def __init__(self, *a): pass
     def set_bindings(self, b): pass
+    def set_escape(self, on): pass
     def start(self): pass
     def stop(self): pass
 
 
 sys.modules["deps_win"] = types.ModuleType("deps_win"); sys.modules["deps_win"].WinDeps = Deps
-sys.modules["hotkeys"] = types.ModuleType("hotkeys"); sys.modules["hotkeys"].KeyHook = Hook
+sys.modules["keyhelper"] = types.ModuleType("keyhelper"); sys.modules["keyhelper"].RemoteHook = Hook
 import studio_app
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFontDatabase

@@ -81,7 +81,7 @@
 
   const soundState = () => Object.assign({used: 42435, max: 524288, problem: null, keys: Object.keys(S2.snd.slots).some(k => k !== 'boot'), written: false, pending: true, job: null}, S2.snd);
   const API = {
-    boot: () => ({version: '3.3.0 · 浏览器预览', terminals: ['windowsterminal.exe'], nav: location.hash.slice(1) || null, engine: {state: 'ready', msg: ''},
+    boot: () => ({version: '3.4.0 · 浏览器预览', terminals: ['windowsterminal.exe'], nav: location.hash.slice(1) || null, engine: {state: 'ready', msg: ''},
       settings: S2.settings, flows: FLOWS, edit_prompt: '按照我的口头指令修改下面这段文字。只返回修改后的完整文字，不要解释。\n指令：{{voice}}\n文字：\n{{selection}}',
       meeting: S2.meeting, keyboard: S2.kb, today: today(),
       devices: {mics: ['EasyInput AI Microphone', '麦克风阵列 (Realtek)', 'BabeaT Studio · 蓝牙键盘麦克风'], cables: ['CABLE Input (VB-Audio Virtual Cable)']},
@@ -127,6 +127,8 @@
     soundWrite: () => { throw new Error('预览模式不写键盘'); },
     soundCancel: () => true,
     playMode: ([on]) => ({on, keys: 'off', note: on ? '浏览器预览：用电脑键盘打' : '', waiting: false}),
+    pageReady: () => true,
+    painted: () => true,
     beats: () => ({setup: S2.beats || null, samples: {}}),
     songs: () => [], sessions: () => [], songsPick: () => { throw new Error('浏览器预览里不能选歌'); }, songLearn: () => true, songRemove: () => [],
     beatsSave: ([setup]) => { S2.beats = setup; return true; },
@@ -142,7 +144,7 @@
       return {folder: '', current: 'demo', keys: {}, made: null, flows: [{id: 'demo', title: '示例流程', note: '', version: '1', at: 1, builtin: false, problems: [],
         cards: [{name: '开场', text: '你是我的写作搭档。'}, {name: '大纲', text: '现在做第 1 步：列大纲。'}, {name: '成稿', text: '现在做第 2 步：写成稿。'}]}]};
     },
-    setup: () => ({models: false, cable: false, autostart: false, speaker_is_cable: false, usb: 1, link: 'off', key: true, job: null, notes: {}, seen: true}),
+    setup: () => ({models: false, cable: false, autostart: false, speaker_is_cable: false, usb: 1, link: 'off', key: true, where: 'C:\\Users\\你\\AppData\\Local\\BabeaVoice\\Models', inside: '', other: null, job: null, notes: {}, seen: true}),
     exportAll: () => { throw new Error('预览模式不存文件'); }, importAll: () => { throw new Error('预览模式不读文件'); },
     checkUpdate: () => ({new: false, version: '3.3.0'}), openDownloads: () => true,
     exportLog: () => { throw new Error('预览模式没有日志'); },

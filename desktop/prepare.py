@@ -25,6 +25,7 @@ MODELS = (
      "8a6fca056e1a342546edd78be4d50274e2c01898e7b8ae8fc336f6410319c399"),
 )
 SPACE = 1_200_000_000          # archives and unpacked models side by side
+SPARE = 500_000_000            # left free when copying models
 CABLE_PAGE = "https://vb-audio.com/Cable/"
 CABLE_ZIP = "https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack46.zip"
 CABLE_SETUP = "VBCABLE_Setup_x64.exe"
@@ -42,14 +43,46 @@ class Stopped(Exception):
     pass
 
 
-def missing(root):
-    """Names of the models that are not complete."""
-    def complete(name, files):
+def complete(folder, files):
+    try:
+        return all((Path(folder) / f).stat().st_size for f in files)
+    except OSError:
+        return False
+
+
+def find(name, root, others=()):
+    """The folder this model can be loaded from; its proper place if there is none."""
+    files = next(m[1] for m in MODELS if m[0] == name)
+    return next((Path(r) / name for r in (root, *others) if complete(Path(r) / name, files)), Path(root) / name)
+
+
+def missing(root, others=()):
+    """Names of the models that are not complete anywhere."""
+    return [name for name, files, _, _ in MODELS if not complete(find(name, root, others), files)]
+
+
+def adopt(root, others):
+    """Copy models that lie somewhere else to their proper place, because that
+    other folder goes away with the app it belongs to. Returns their names."""
+    root, done = Path(root), []
+    for name in missing(root):
+        source = find(name, root, others)
+        if source == root / name:
+            continue
+        size = sum(f.stat().st_size for f in source.rglob("*") if f.is_file())
+        root.mkdir(parents=True, exist_ok=True)
+        if shutil.disk_usage(root).free < size + SPARE:
+            continue
+        fresh = root / f".{name}.new"
+        shutil.rmtree(fresh, ignore_errors=True)
         try:
-            return all((Path(root) / name / f).stat().st_size for f in files)
-        except OSError:
-            return False
-    return [name for name, files, _, _ in MODELS if not complete(name, files)]
+            shutil.copytree(source, fresh)
+            shutil.rmtree(root / name, ignore_errors=True)  # only ever an incomplete one
+            os.replace(fresh, root / name)
+            done.append(name)
+        finally:
+            shutil.rmtree(fresh, ignore_errors=True)
+    return done
 
 
 def fetch(url, path, size=None, limit=None, progress=lambda n: None, stopped=lambda: False, pause=3.0):

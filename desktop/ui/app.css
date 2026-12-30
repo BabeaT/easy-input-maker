@@ -18,8 +18,8 @@ html,body{margin:0;background:#1A1918;color:var(--ink);font:14px/1.55 var(--ui);
 body{background:radial-gradient(1200px 700px at 10% -10%,#2C2A27,transparent),#171615}
 button{font:inherit;color:inherit;cursor:pointer;border:0;background:none;padding:0}
 .noise{position:relative}
-.noise::after{content:"";position:absolute;inset:0;pointer-events:none;opacity:.35;mix-blend-mode:multiply;border-radius:inherit;
-  background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 .45  0 0 0 0 .4  0 0 0 0 .32  0 0 0 .22 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>")}
+/* A finished picture, not a live filter: the page is drawn several times faster. */
+.noise::after{content:"";position:absolute;inset:0;pointer-events:none;border-radius:inherit;background-image:url(brand/noise.png)}
 
 /* ---------- proto chrome ---------- */
 .bar{position:sticky;top:0;z-index:50;display:flex;align-items:center;gap:16px;padding:12px 28px;background:rgba(20,20,20,.9);backdrop-filter:blur(8px);border-bottom:1px solid #2E2C29;color:#EDE7DA}
@@ -280,19 +280,19 @@ table.voc td.n{font:400 13px var(--display);color:var(--ink-3);text-align:right}
 .pg{isolation:isolate}
 .pg h2{position:relative;display:inline-block;font:400 48px/1 var(--spray)!important;letter-spacing:1px;margin:0 0 10px!important;color:#111;text-shadow:0 0 1px #111,0 0 16px rgba(0,0,0,.22)}
 .pg h2::before{content:"";position:absolute;left:-22px;top:-12px;right:-30px;height:76px;z-index:-1;border-radius:50%;
-  background:radial-gradient(closest-side,rgba(216,255,62,.95),rgba(216,255,62,.5) 55%,rgba(216,255,62,.12) 80%,transparent);filter:blur(3px)}
+  background:radial-gradient(closest-side,rgba(216,255,62,.95),rgba(216,255,62,.5) 55%,rgba(216,255,62,.12) 80%,transparent)}
 .pg h2 .cn{font:400 40px/1 var(--brush)!important;color:var(--rec)!important;letter-spacing:0!important;margin-left:12px!important;display:inline-block;transform:rotate(-7deg) translateY(-6px);text-shadow:none}
 .h-date{position:relative;isolation:isolate}
 .h-date .d{font-family:var(--spray)!important;font-size:66px!important}
 .h-date .t{white-space:nowrap;font-size:16px!important}
-.h-date::before{content:"";position:absolute;left:-26px;top:-16px;width:270px;height:96px;z-index:-1;border-radius:50%;background:radial-gradient(closest-side,rgba(255,126,182,.85),rgba(255,126,182,.35) 60%,transparent);filter:blur(4px)}
+.h-date::before{content:"";position:absolute;left:-26px;top:-16px;width:270px;height:96px;z-index:-1;border-radius:50%;background:radial-gradient(closest-side,rgba(255,126,182,.85),rgba(255,126,182,.35) 60%,transparent)}
 .h-date .w{font:400 36px/1 var(--brush)!important;transform:rotate(-10deg)!important}
-.dr{position:absolute;top:calc(100% - 6px);width:var(--w);height:var(--h);background:var(--c);border-radius:0 0 999px 999px;animation:drip 2.2s cubic-bezier(.3,.7,.4,1) both;pointer-events:none}
+.dr{position:absolute;top:calc(100% - 6px);width:var(--w);height:var(--h);background:var(--c);border-radius:0 0 999px 999px;transform-origin:top;animation:drip 2.2s cubic-bezier(.3,.7,.4,1) both;pointer-events:none}
 .dr::after{content:"";position:absolute;bottom:-3px;left:50%;transform:translateX(-50%);width:calc(var(--w) + 3px);height:calc(var(--w) + 3px);border-radius:50%;background:var(--c)}
-@keyframes drip{from{height:0}to{height:var(--h)}}
+@keyframes drip{from{transform:scaleY(0)}to{transform:none}}
 .sp{position:absolute;inset:0;pointer-events:none;z-index:1}
 .splat{position:absolute;transform:translate(-50%,-50%);filter:url(#rough)}
-.mist{position:absolute;border-radius:50%;background:radial-gradient(closest-side,var(--c),transparent);filter:blur(7px);pointer-events:none}
+.mist{position:absolute;border-radius:50%;background:radial-gradient(closest-side,var(--c),transparent);pointer-events:none}
 .book{padding-bottom:44px!important;overflow:visible}
 .cover-tags{position:absolute;left:36px;right:120px;bottom:4px;display:flex;align-items:center;gap:26px;z-index:3;white-space:nowrap}
 .cover-tags .gtag{font-size:24px;color:#F3EEE2;transform:rotate(-2deg);text-shadow:0 0 10px rgba(255,255,255,.25)}

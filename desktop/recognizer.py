@@ -1,34 +1,25 @@
 """Local PCM speech recognizer. No capture, playback or network access."""
-from pathlib import Path
-import os
 import time
 import wave
 import threading
 import numpy as np
 import sherpa_onnx as so
+import places
 import prepare
 
-def model_root():
-    explicit_models = os.environ.get("BABEAT_MODEL_DIR")
-    if explicit_models:
-        return Path(explicit_models)
-    configured = os.environ.get("BABEAT_DATA_DIR")
-    if configured:
-        return Path(configured) / "Models"
-    if os.name == "nt":
-        import ctypes
-
-        folder = ctypes.create_unicode_buffer(32768)
-        shell = ctypes.WinDLL("shell32")
-        # CSIDL_LOCAL_APPDATA is independent of the launcher's environment.
-        if shell.SHGetFolderPathW(None, 0x1C, None, 0, folder) == 0 and folder.value:
-            return Path(folder.value) / "BabeaVoice" / "Models"
-    return Path(os.environ.get("LOCALAPPDATA") or Path.home() / ".local" / "share") / "BabeaVoice" / "Models"
-
-
-ROOT = model_root()
-FINAL, LIVE = ROOT / prepare.FINAL, ROOT / prepare.LIVE
+ROOT = places.model_root()
+FINAL, LIVE = ROOT / prepare.FINAL, ROOT / prepare.LIVE  # where they belong; see find()
 RATE = 16000
+
+
+def elsewhere():
+    """Other folders on this computer that may hold the models."""
+    return [folder / "Models" for folder, _ in places.homes() if folder / "Models" != ROOT]
+
+
+def find(name):
+    """A model is used where it is; services.py then copies it to ROOT."""
+    return prepare.find(name, ROOT, elsewhere())
 
 
 class ModelError(RuntimeError):
@@ -62,6 +53,7 @@ class Recognizer:
     def __init__(self, language="auto"):
         self.language = language if language in LANGUAGES else "auto"
         self.live = self.final = None
+        self.live_dir, self.final_dir = find(prepare.LIVE), find(prepare.FINAL)
         issues = {}
 
         def load(attr, label, folder, files, factory):
@@ -71,9 +63,9 @@ class Recognizer:
                 issues[attr] = label + " " + _reason(exc)
 
         # Load both models at the same time; native loading may overlap.
-        jobs = [threading.Thread(target=load, args=("live", "实时预览", LIVE,
+        jobs = [threading.Thread(target=load, args=("live", "实时预览", self.live_dir,
                     ("tokens.txt","encoder.int8.onnx","decoder.onnx","joiner.int8.onnx"), self.load_live)),
-                threading.Thread(target=load, args=("final", "整句识别", FINAL,
+                threading.Thread(target=load, args=("final", "整句识别", self.final_dir,
                     ("tokens.txt","model.int8.onnx"), self.load_final))]
         for job in jobs: job.start()
         for job in jobs: job.join()
@@ -85,16 +77,16 @@ class Recognizer:
         elif self.final is None:
             self.notice += "，使用实时结果"
 
-    @staticmethod
-    def load_live():
+    def load_live(self):
+        folder = self.live_dir
         return so.OnlineRecognizer.from_transducer(
-            tokens=str(LIVE / "tokens.txt"), encoder=str(LIVE / "encoder.int8.onnx"),
-            decoder=str(LIVE / "decoder.onnx"), joiner=str(LIVE / "joiner.int8.onnx"),
+            tokens=str(folder / "tokens.txt"), encoder=str(folder / "encoder.int8.onnx"),
+            decoder=str(folder / "decoder.onnx"), joiner=str(folder / "joiner.int8.onnx"),
             num_threads=2)
 
     def load_final(self, language=None):
         return so.OfflineRecognizer.from_sense_voice(
-            model=str(FINAL / "model.int8.onnx"), tokens=str(FINAL / "tokens.txt"),
+            model=str(self.final_dir / "model.int8.onnx"), tokens=str(self.final_dir / "tokens.txt"),
             language=language or self.language, use_itn=True, num_threads=2)
 
     def set_language(self, language):

@@ -4,6 +4,8 @@ import subprocess
 import sys
 import unittest
 
+import wake
+
 
 @unittest.skipUnless(sys.platform == "win32", "Windows only")
 class WindowsTests(unittest.TestCase):
@@ -58,36 +60,99 @@ class WindowsTests(unittest.TestCase):
         print(f"\ntiming: reading the sound devices again took {(time.perf_counter() - began) * 1000:.0f} ms")
         self.assertEqual([d["name"] for _, d in audio.wasapi_devices()], before)
 
-    def test_second_start_only_wakes_the_first(self):
-        import threading
-        import time
-        from PySide6.QtCore import QCoreApplication
-        from PySide6.QtNetwork import QLocalServer
-        import wake
-        app = QCoreApplication.instance() or QCoreApplication([])
-        name, wake.APP_KEY = wake.APP_KEY, "BabeaT-Studio-test"
-        try:
-            self.assertFalse(wake.wake_running())
-            server = QLocalServer()
-            self.assertTrue(server.listen(wake.APP_KEY))
-            woken = []
-            thread = threading.Thread(target=lambda: woken.append(wake.wake_running()))
-            thread.start()
-            end = time.monotonic() + 5
-            while time.monotonic() < end and not server.hasPendingConnections():
-                app.processEvents()
-                time.sleep(0.01)  # lets the thread run; waitForNewConnection() would not
-            self.assertTrue(server.hasPendingConnections())
-            thread.join(3)
-            self.assertEqual(woken, [True])
-            server.close()
-        finally:
-            wake.APP_KEY = name
-            app.processEvents()
+    # What a running Studio does when another start knocks. "": as before 3.4.0.
+    RUNNING = """
+import sys
+from PySide6.QtCore import QCoreApplication, QTimer
+from PySide6.QtNetwork import QLocalServer
+app = QCoreApplication([])
+server, guests = QLocalServer(), []
+def come():
+    guest = server.nextPendingConnection()
+    guests.append(guest)
+    if not sys.argv[2]:
+        guest.close()
+        return
+    def read():
+        word = bytes(guest.readAll()).decode()
+        if word:
+            guest.write(sys.argv[2].encode())
+            guest.flush()
+            if word == "quit":
+                QTimer.singleShot(300, app.quit)
+    guest.readyRead.connect(read)
+    read()
+server.newConnection.connect(come)
+assert server.listen(sys.argv[1])
+print("up", flush=True)
+app.exec()
+"""
+
+    def running(self, version):
+        process = subprocess.Popen([sys.executable, "-c", self.RUNNING, wake.APP_KEY, version], stdout=subprocess.PIPE)
+        self.addCleanup(process.wait)
+        self.addCleanup(process.kill)
+        self.assertEqual(process.stdout.readline().strip(), b"up")
+        return process
+
+    def test_one_studio_at_a_time(self):
+        self.addCleanup(setattr, wake, "APP_KEY", wake.APP_KEY)
+        wake.APP_KEY = f"BabeaT-Studio-test-{os.getpid()}"
+        asked = []
+
+        def ask(answer, version):
+            asked.append(answer)
+            return True
+        self.assertEqual(wake.talk("show"), (None, 0))
+        same = self.running("3.4.0")
+        self.assertEqual(wake.talk("hello"), ("3.4.0", same.pid))
+        self.assertEqual(wake.claim("3.4.0", ask=ask), "")
+        self.assertEqual(wake.claim("3.3.9", ask=ask), "")      # the running one is newer
+        self.assertEqual(asked, [])
+        self.assertEqual(wake.claim("3.5.0", ask=lambda *a: False), "")
+        self.assertIsNone(same.poll())
+        self.assertEqual(wake.claim("3.5.0", ask=ask), "replaced")
+        self.assertEqual(same.wait(5), 0)                       # it left by itself
+        silent = self.running("")
+        self.assertEqual(wake.claim("3.5.0", tray=True, ask=ask), "")
+        self.assertEqual(wake.talk("show")[0], "")
+        wake.stop_running(5)
+        self.assertEqual(silent.wait(5), 1)                     # it had to be ended
+        self.assertEqual(asked, ["3.4.0"])
+
+    def test_places(self):
+        import places
+        self.assertTrue(places.local_appdata().is_dir())
+        self.assertEqual(places.inside(), "")
+        self.assertIsInstance(places.homes(), list)
+
+    @unittest.skipUnless(os.environ.get("GITHUB_ACTIONS"), "changes what Windows starts")
+    def test_autostart_looks_where_this_run_does(self):
+        import winreg
+        import deps_win
+        deps = deps_win.WinDeps()
+        self.addCleanup(deps.close)
+        self.addCleanup(deps.set_autostart, False)
+        self.assertFalse(deps.mend_autostart())
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, deps_win.RUN_KEY) as key:
+            script = os.path.join(os.path.dirname(os.path.abspath(deps_win.__file__)), "studio_app.py")
+            old = f'"pythonw.exe" "{script}" --tray'
+            os.environ["BABEAT_DATA_DIR"] = "D:\\some where"
+            try:
+                winreg.SetValueEx(key, deps_win.RUN_NAME, 0, winreg.REG_SZ, old)
+                self.assertTrue(deps.mend_autostart())
+                self.assertIn('--tray --data-dir "D:\\some where"', winreg.QueryValueEx(key, deps_win.RUN_NAME)[0])
+                self.assertFalse(deps.mend_autostart())
+                other = '"C:\\Programs\\BabeaTStudio.exe" --tray'    # the installed one stays in charge
+                winreg.SetValueEx(key, deps_win.RUN_NAME, 0, winreg.REG_SZ, other)
+                self.assertFalse(deps.mend_autostart())
+                self.assertEqual(winreg.QueryValueEx(key, deps_win.RUN_NAME)[0], other)
+            finally:
+                del os.environ["BABEAT_DATA_DIR"]
 
     def test_key_hook_installs_and_stops(self):
         from hotkeys import KeyHook
-        hook = KeyHook(lambda *a: None, lambda: None, lambda: False)
+        hook = KeyHook(lambda *a: None, lambda: None, lambda: False, lambda: None)
         hook.start()
         hook.stop()
         hook.thread.join(3)

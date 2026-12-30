@@ -14,6 +14,7 @@ from pathlib import Path
 
 import test_services as base  # first: it moves the settings folder away from the real profile
 import moving
+import places
 import prepare
 import services
 import voice_core as core
@@ -196,6 +197,73 @@ class NewComputer(Server):
         self.assertIn("正在加载", self.job("models"))
         self.assertTrue(wait(lambda: self.studio.engine_ready.is_set() and self.studio.engine is not None))
         self.assertTrue(any(k == "setup" and p and p["total"] == 2 for k, p in self.rec.events))
+
+    def home(self, who, models=(prepare.FINAL, prepare.LIVE)):
+        folder = self.box / "Packages" / who / "LocalCache" / "Local" / places.HOME
+        for name, files, _, _ in prepare.MODELS:
+            if name in models:
+                (folder / "Models" / name).mkdir(parents=True)
+                for f in files:
+                    (folder / "Models" / name / f).write_bytes(name.encode())
+        folder.mkdir(parents=True, exist_ok=True)
+        return folder
+
+    def test_models_in_another_apps_folder_are_used_and_brought_home(self):
+        self.home("OpenAI.Codex_2p2nqsd0c76g0", [prepare.FINAL])
+        self.home("PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0", [prepare.LIVE])
+        (self.box / "Packages" / "Other_1").mkdir()
+        self.deps.homes = places.homes(self.box)
+        self.assertEqual([who for _, who in self.deps.homes], ["Codex", "Python（微软商店版）"])
+        self.assertTrue(self.studio.setup_state()["models"])
+        self.assertEqual(prepare.find(prepare.FINAL, self.deps.models, self.deps.other_models()),
+                         self.deps.homes[0][0] / "Models" / prepare.FINAL)
+        self.studio.start_engine()
+        self.assertTrue(wait(lambda: prepare.missing(self.deps.models) == []))
+        self.assertTrue(wait(lambda: "搬到" in self.studio.job_note.get("models", "")))
+        self.assertEqual(sorted(p.name for p in self.deps.models.iterdir()), sorted([prepare.FINAL, prepare.LIVE]))
+
+    def test_models_stay_where_they_are_on_a_full_disk(self):
+        self.home("OpenAI.Codex_1")
+        self.deps.homes = places.homes(self.box)
+        self.swap("SPARE", 1 << 60)
+        self.assertEqual(prepare.adopt(self.deps.models, self.deps.other_models()), [])
+        self.assertEqual(prepare.missing(self.deps.models, self.deps.other_models()), [])
+
+    def test_no_error_is_shown_while_another_try_is_coming(self):
+        def broken(language="auto"):
+            raise OSError("busy")
+        self.deps.recognizer = broken
+        old, services.LOAD_RETRY_S = services.LOAD_RETRY_S, (0.05, 0.05)
+        try:
+            self.home("OpenAI.Codex_1")
+            for homes, kind in (([], "missing"), (places.homes(self.box), "failed")):
+                self.deps.homes, self.rec.events[:] = homes, []
+                self.studio._start_engine()
+                seen = set()
+                while not self.studio.engine_ready.is_set():
+                    seen.add(self.studio.engine_status()["state"])
+                self.assertEqual(seen - {"error"}, {"loading"})
+                self.assertTrue(wait(lambda: len([1 for k, _ in self.rec.events if k == "engine"]) == 2))
+                self.assertEqual([p["state"] for k, p in self.rec.events if k == "engine"], ["loading", "error"])
+                self.assertEqual(self.studio.engine_status()["kind"], kind)
+        finally:
+            services.LOAD_RETRY_S = old
+
+    def test_settings_saved_inside_another_app_can_be_taken_over(self):
+        self.assertIsNone(self.studio.setup_state()["other"])
+        with self.assertRaises(services.StudioError):
+            self.studio.take_over("3.4.0")
+        folder = self.home("OpenAI.Codex_1", ())
+        (folder / "settings.json").write_text(json.dumps(dict(terms="DeepSeek", autostart=True)), "utf-8")
+        (folder / "Workflows").mkdir()
+        (folder / "Workflows" / "新流程.md").write_text("# 新流程\n\n## 一\n\n写提纲\n", "utf-8")
+        self.deps.homes = places.homes(self.box)
+        self.assertEqual(self.studio.setup_state()["other"]["who"], "Codex")
+        done = self.studio.take_over("3.4.0")
+        self.assertEqual(self.studio.cfg["terms"], "DeepSeek")
+        self.assertFalse(self.studio.cfg["autostart"])
+        self.assertIn("新流程", [f["id"] for f in self.studio.steps.view()["flows"]])
+        self.assertTrue((self.studio.root / "Backups" / done["backup"]).is_file())
 
     def test_autostart_set_by_the_installer_shows_up(self):
         self.studio.cfg["autostart"] = False

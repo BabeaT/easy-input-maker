@@ -68,6 +68,7 @@ function fill(id, html) { const el = $(id); el.innerHTML = html; decorate(el); }
 
 /* ---------- tabs ---------- */
 function showTab(t) {
+  if (t === 'prep') return PREP.open();  // a page inside RULES
   current = t;
   if (B.on) return;
   $$('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.t === t));
@@ -202,7 +203,9 @@ function renderToday() {
     <p class="sub">今天说了 <span class="hl">${(st.chars || 0).toLocaleString()} 个字</span>，${st.count || 0} 段。 <span class="gtag" style="font-size:22px;color:var(--rec);display:inline-block;transform:rotate(-4deg)">keep it real</span></p>
     ${list}`);
   const warns = [];
-  if (S.engine.state === 'error') warns.push(`识别模型不可用：${esc(S.engine.msg)}<br>缺文件就去「装机」下载；文件都在就重新加载。<br><button class="btn sm fill" id="goPrep" style="margin-top:4px">去装机</button> <button class="btn sm" id="reloadEngine" style="margin-top:4px">重新加载模型</button>`);
+  if (S.engine.state === 'error') warns.push(S.engine.kind === 'missing'
+    ? '这台电脑上还没有语音模型，装好才能出字。约 300 MB，断了会接着下。<br><button class="btn sm fill" id="goPrep" style="margin-top:4px">去下载</button>'
+    : `模型文件在，但没加载成功：${esc(S.engine.msg)}<br><button class="btn sm fill" id="reloadEngine" style="margin-top:4px">重新加载</button> <button class="btn sm" id="goPrep" style="margin-top:4px">去装机检查</button>`);
   if (S.settings && !S.settings.ai_key) warns.push(`还没填 DeepSeek Key，长一点的 CLEAN 和 BARS 会先贴原话。<br><button class="btn sm fill" data-go="flow" style="margin-top:4px">去 FLOW 填 Key</button>`);
   if (S.kb.platform === 'macos') warns.push(`键盘还在 <b>macOS 模式</b>，复制粘贴会变成 Win 组合键。<br><button class="btn sm fill" data-go="pads" style="margin-top:4px">去 PADS 改成 Windows</button>`);
   const eng = S.engine.state === 'ready' ? '引擎醒着 ✓' : S.engine.state === 'error' ? '引擎没起来 ✗' : '引擎热身中…';
@@ -713,7 +716,16 @@ function onEvent(kind, json) {
   else if (kind === 'devices') { S.devices = p; if (['rules', 'live'].includes(current) && !document.querySelector('.leaf :focus, .spread :focus')) RENDER[current](); }
   else if (kind === 'battery') { S.kb.battery = p; renderTop(); }
   else if (kind === 'link') { S.kb.link = p.state; renderTop(); }
+  else if (kind === 'shown') shown();
   else if (kind === 'nav') { if (B.on) { current = p.page; setMode(false); } else showTab(p.page); }
+}
+
+/* The window is kept ready in the background, so it may have been drawn yesterday. */
+let drawnOn = new Date().toDateString();
+function shown() {
+  requestAnimationFrame(() => requestAnimationFrame(() => api('painted').catch(() => {})));
+  const day = new Date().toDateString();
+  if (day !== drawnOn) { drawnOn = day; refreshToday(); }
 }
 
 function boot() {
@@ -723,7 +735,9 @@ function boot() {
       engine: b.engine, kb: b.keyboard, devices: b.devices, catalog: b.catalog, terminals: b.terminals, version: b.version});
     renderTop(); showTab(b.nav || current); decorate(document);
     if (b.play && b.play.on) setMode(true); else PREP.first();
-  }).catch(e => toast('启动失败：' + e.message, true));
+  }).catch(e => toast('启动失败：' + e.message, true))
+    // The window appears now, with its own lettering unless that takes too long.
+    .then(() => Promise.race([document.fonts.ready, new Promise(r => setTimeout(r, 800))])).then(() => api('pageReady')).catch(() => {});
 }
 if (window.qt && window.qt.webChannelTransport) {
   new QWebChannel(qt.webChannelTransport, ch => { studio = ch.objects.studio; studio.push.connect(onEvent); boot(); });

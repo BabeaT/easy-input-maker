@@ -15,7 +15,10 @@ Windows 本地 AI 语音输入法、八键配置、USB／BLE 麦克风与会议�
 - 触发：系统键盘钩子接管右 Win（出厂 KEY1）、右 Alt（出厂 KEY3 与电脑键盘）以及 F13–F24（新固件同步后的 PAD 和旋钮）。被接管的键不会传给其他程序。可在 RULES 页改。
 - 识别：启动时后台并行加载并预热本地模型；按下即开始收音，模型未就绪时音频先缓存。长口述在停顿处断句，边说边识别（segmenter.py）。字取自整句模型，标点和大小写取自实时模型（marks.py）。
 - 麦克风：键盘 USB → 键盘蓝牙 → Windows 默认麦克风。插拔 USB 后在后台更新设备列表，开始录音时不查。蓝牙连接常驻，中断后接着录（ble_link.py）；断了而 USB 插着时改走 USB。录音条下面写明走的是哪一路。
-- 打开：先出启动画面和窗口，再加载识别模型；已经在运行时，再次双击只叫出窗口（wake.py）。各步用时记在日志的 `startup` 行。
+- 打开：先出启动画面，页面画好后再显示窗口，然后加载识别模型。开机自启时先加载模型，空闲后在后台备好窗口，点托盘立刻显示；关窗只是隐藏。空闲内存不足 1.5 GB 时不预备，关窗 60 秒后释放。各步用时记在日志的 `startup` 行，`window visible` 是从点击到画面出现。
+- 单实例：再次双击只叫出已经在运行的窗口；如果后台是旧版，会问要不要换成这一版（wake.py）。
+- 按键监听在单独的小进程里（keyhelper.py），主程序忙的时候不会拖慢电脑上的打字；它退出会自动重启，起不来就退回主程序内监听。
+- 模型位置：先找正常目录，再找其他位置，包括商店应用的私人文件夹（从 Codex、商店版 Python 里启动或下载时会写到那里）；找到就先用，再复制回正常目录（places.py、prepare.py）。
 - 旋钮（PADS 里选「听写旋钮」，需要新固件）：录音时按下暂停、转动换笔法；上屏后 1 分钟内转动换另一版；其他时候按下是回车（RULES 可关），转动照常滚动。
 - 流程：一组按顺序用的提示词。按一下流程键贴出当前一步，下次自动到下一步；按住转旋钮选步骤，松手贴出；按住时按旋钮换流程；Esc 取消；不会自动发送。键在 PADS 里配（默认 F21，另有两个可固定流程的 F22、F24）。在 FLOW 页的「流程」里编辑，或让 AI 直接改 Markdown 文件：格式、命令和规则见 workflow_templates/README.md（workflows.py）。使用者的流程在本机 `Workflows`，每个版本都留底；仓库里只有自带的初始版。
 - 词库：WORDS 里的专有名词按读音和写法在本机纠正；使用 AI 笔法时，最多 80 个词会随提示词发给接口。
@@ -38,7 +41,7 @@ Windows 本地 AI 语音输入法、八键配置、USB／BLE 麦克风与会议�
 纯逻辑测试可在任意系统运行：
 
 ```powershell
-& .venv/Scripts/python.exe -m unittest test_segmenter test_marks test_machine test_flows test_history test_padmap test_services test_studio_extra test_ble_link test_sound_kit test_beats test_link_tools test_workflows test_mic_watch test_new_computer
+& .venv/Scripts/python.exe -m unittest test_segmenter test_marks test_machine test_flows test_history test_padmap test_services test_studio_extra test_ble_link test_sound_kit test_beats test_link_tools test_workflows test_mic_watch test_new_computer test_keyhelper
 node test_sounds.js; node test_looper.js   # 合成音色与循环录音，需要 Node
 ```
 
@@ -77,6 +80,8 @@ g++ -std=c++17 -I../components/keyboard/include protocol_probe.cpp ../components
 ```
 
 `build-sound-probe.sh`（在 Git Bash 里运行）把固件的声音存储代码编译成一个模拟键盘，`test_sound_kit` 用它检查写入、丢包、拔线和取消。没有编译时这部分测试会跳过。
+
+`test_window.py` 用真实的网页引擎检查窗口的打开、隐藏、崩溃恢复和退出，要单独运行：`python test_window.py`。
 
 长时间收音用 `soak_test.py` 检查，只输出计数。`test_windows` 检查 Windows 接口，不需要麦克风和键盘。
 

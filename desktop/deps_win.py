@@ -12,6 +12,7 @@ import inserter
 import keyboard_link as board
 import mic_watch
 import padmap
+import places
 import recognizer
 import voice_core as core
 import wireless
@@ -76,6 +77,15 @@ class WinDeps:
     # ---------- what a new computer needs ----------
     def model_root(self):
         return recognizer.ROOT
+
+    def other_models(self):
+        return recognizer.elsewhere()
+
+    def other_homes(self):
+        return [(folder, who) for folder, who in places.homes() if folder.resolve() != core.DATA.resolve()]
+
+    def inside(self):
+        return places.inside()
 
     def speaker_is_cable(self):
         """Installing VB-CABLE can make it the default: then nothing is heard."""
@@ -194,15 +204,41 @@ class WinDeps:
         import winsound
         winsound.PlaySound(None, 0)
 
+    def _autostart_command(self):
+        """Autostart must look for models and settings where this run does."""
+        import os
+        exe = Path(sys.executable)
+        if getattr(sys, "frozen", False):
+            parts = [exe]
+        else:
+            quiet = exe.with_name("pythonw.exe")
+            parts = [quiet if quiet.is_file() else exe, Path(__file__).with_name("studio_app.py")]
+        command = " ".join(f'"{p}"' for p in parts) + " --tray"
+        for option, name in (("--data-dir", "BABEAT_DATA_DIR"), ("--model-dir", "BABEAT_MODEL_DIR")):
+            if os.environ.get(name):
+                command += f' {option} "{os.environ[name]}"'
+        return command
+
+    def mend_autostart(self):
+        """The installed program takes over from an older copy that Windows
+        still starts; a copy run from source only corrects its own entry."""
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_READ | winreg.KEY_SET_VALUE) as key:
+            try:
+                now, want = str(winreg.QueryValueEx(key, RUN_NAME)[0]), self._autostart_command()
+            except FileNotFoundError:
+                return False
+            mine = getattr(sys, "frozen", False) or str(Path(__file__).with_name("studio_app.py")).lower() in now.lower()
+            if not now or now == want or not mine:
+                return False
+            winreg.SetValueEx(key, RUN_NAME, 0, winreg.REG_SZ, want)
+            return True
+
     def set_autostart(self, on):
         import winreg
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as key:
             if on:
-                exe = Path(sys.executable)
-                pythonw = exe.with_name("pythonw.exe") if exe.name.lower() == "python.exe" else exe
-                script = Path(__file__).with_name("studio_app.py")
-                command = f'"{exe}" --tray' if getattr(sys, "frozen", False) else f'"{pythonw}" "{script}" --tray'
-                winreg.SetValueEx(key, RUN_NAME, 0, winreg.REG_SZ, command)
+                winreg.SetValueEx(key, RUN_NAME, 0, winreg.REG_SZ, self._autostart_command())
             else:
                 try:
                     winreg.DeleteValue(key, RUN_NAME)

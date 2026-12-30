@@ -52,7 +52,8 @@ function renderPrep() {
   const b = (op, label, fill) => `<button class="btn sm ${fill ? 'fill' : ''}" data-op="${op}" ${busy}>${label}</button>`;
   const kb = d.usb || d.link === 'ready';
   fill('#rulesL', `${head}<p class="sub">换了新电脑，从上往下把 ✗ 变成 ✓ 就能用。</p>
-    ${row('models', d.models, '语音识别', d.models ? '模型在这台电脑上，断网也能识别。' : '要下载约 300 MB，断了会接着下。', d.models ? '' : b('models', '下载并装好', 1) + b('by_hand', '太慢？自己下'))}
+    ${d.inside ? row('inside', false, `现在是从 ${esc(d.inside)} 里打开的`, 'Windows 会把这次存的设置和模型放进它的私人文件夹，平时双击打开就看不到。先退出 Studio，再双击图标打开。', '') : ''}
+    ${row('models', d.models, '语音识别', (d.models ? '模型在这台电脑上，断网也能识别。' : '要下载约 300 MB，断了会接着下。') + (d.where ? `<br><span style="font:12px var(--mono);word-break:break-all">位置：${esc(d.where)}</span>` : ''), d.models ? '' : b('models', '下载并装好', 1) + b('by_hand', '太慢？自己下'))}
     ${!d.models ? '<p class="sub" style="margin:-4px 0 10px">自己下：浏览器会下两个文件，下完放进打开的文件夹，再点「下载并装好」。</p>' : ''}
     ${row('cable', d.cable, '虚拟声卡 VB-CABLE', d.cable ? '蓝牙开会用它。会议软件的麦克风选「CABLE Output」。' : '走蓝牙开会才需要。从作者官网下载并核对签名，然后在它的窗口里点「Install Driver」，Windows 会问你两次，最后重启电脑。', d.cable ? '' : b('cable', '下载并安装', 1) + b('cable_page', '去官网'))}
     ${d.speaker_is_cable ? row('speaker', false, '电脑没声音？', '默认扬声器变成了虚拟声卡，改回你的音箱或耳机。', b('sound', '打开声音设置', 1)) : ''}
@@ -64,6 +65,7 @@ function renderPrep() {
     <p class="sub">不会带走：DeepSeek Key、录音和说过的文字。<b>文件里有你的提示词，别公开发。</b></p>
     <div class="row"><button class="btn sm fill" id="mvOut">导出</button><button class="btn sm" id="mvIn">导入</button></div>
     <p class="sub">导入会换掉这台电脑现在的设置，换之前自动留一份备份。</p>
+    ${d.other ? `<div class="card" style="background:#fff;margin-top:8px"><b style="font:17px var(--hand)">还有一份 Studio 数据</b><p class="sub" style="margin:4px 0">在 ${esc(d.other.who || '另一个文件夹')} 里，最后改动 ${esc(d.other.when)}。从那边打开 Studio 或让 AI 改流程时，存到了那里，这边看不到。</p><div class="row"><button class="btn sm" id="mvTake">把设置和流程拿过来</button></div></div>` : ''}
     <div style="font:400 18px var(--display);letter-spacing:1px;margin-top:22px">UPDATE <span style="font:17px var(--hand)">新版本</span></div>
     <p class="sub">现在是 ${esc(S.version)}。${!u ? '' : u.new ? `<span class="hl">有新版 ${esc(u.version)}</span>。下载后直接装，设置和流程都留着。` : '已经是最新的。'}</p>
     <div class="row"><button class="btn sm ${u && u.new ? '' : 'fill'}" id="upCheck">检查更新</button>${u && u.new ? '<button class="btn sm fill" id="upGo">去下载</button>' : ''}</div>
@@ -71,6 +73,13 @@ function renderPrep() {
   wireRulesSeg();
   $$('#s-rules [data-op]').forEach(x => x.onclick = () => PREP.call(x.dataset.op));
   $('#mvOut').onclick = async () => { const r = await attempt(() => api('exportAll')); if (r) toast(`存到「文档 / BabeaT / ${r.name}」了`); };
+  const take = $('#mvTake');
+  if (take) take.onclick = async () => {
+    if (!take.dataset.armed) { take.dataset.armed = 1; take.textContent = '会换掉现在的设置，再点一次'; return; }
+    take.disabled = true;
+    const r = await attempt(() => api('takeOver'));
+    if (r) PREP.moved(Object.assign({ok: true}, r)); else renderPrep();
+  };
   $('#mvIn').onclick = () => attempt(() => api('importAll'));
   $('#upCheck').onclick = async () => { $('#upCheck').textContent = '在查…'; PREP.update = await attempt(() => api('checkUpdate')); renderPrep(); };
   const go = $('#upGo'); if (go) go.onclick = () => attempt(() => api('openDownloads'));

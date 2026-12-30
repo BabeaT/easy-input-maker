@@ -46,7 +46,7 @@ jobs:
       - run: sh build-sound-probe.sh
       - run: >
           python -m unittest test_segmenter test_marks test_machine test_padmap test_flows
-          test_history test_services test_studio_extra test_ble_link test_sound_kit test_beats test_link_tools test_workflows test_mic_watch test_new_computer
+          test_history test_services test_studio_extra test_ble_link test_sound_kit test_beats test_link_tools test_workflows test_mic_watch test_new_computer test_keyhelper
       - run: for f in ui/*.js; do node --check "$f" || exit 1; done
       - run: node test_sounds.js && node test_grooves.js && node test_looper.js && node test_deck.js
 
@@ -108,8 +108,11 @@ jobs:
       - shell: bash
         run: >
           set -o pipefail; python -X faulthandler -m unittest -v test_windows test_segmenter test_marks test_machine
-          test_padmap test_flows test_history test_services test_studio_extra test_ble_link test_sound_kit test_beats test_link_tools test_workflows test_mic_watch test_new_computer test_wireless
+          test_padmap test_flows test_history test_services test_studio_extra test_ble_link test_sound_kit test_beats test_link_tools test_workflows test_mic_watch test_new_computer test_keyhelper test_wireless
           test_integration 2>&1 | tee "$RUNNER_TEMP/tests.txt"
+      # The window with the real web engine and a pretended computer.
+      - shell: bash
+        run: set -o pipefail; timeout 240 python -X faulthandler test_window.py 2>&1 | tee "$RUNNER_TEMP/window.txt" | grep -v "raise()"
       # The real program, twice: does the window come up, and where does the time go?
       - shell: python
         run: |
@@ -132,14 +135,35 @@ jobs:
               app.wait()
               print(f"::notice::{turn} start: " + "; ".join(laps))
               assert "page ready" in text, text[-1500:]
+          # As after logging in: only the tray, then someone clicks.
+          data = tmp / "tray"
+          app = subprocess.Popen([sys.executable, "studio_app.py", "--tray", "--data-dir", str(data), "--model-dir", str(tmp / "none")])
+          def until(what, s):
+              end = time.monotonic() + s
+              while time.monotonic() < end:
+                  logs = list(data.rglob("studio.log"))
+                  text = logs[0].read_text("utf-8", "replace") if logs else ""
+                  if what in text:
+                      break
+                  time.sleep(0.5)
+              return text
+          text = until("page ready", 60)
+          assert "window prepared" in text and "window visible" not in text, text[-1500:]
+          subprocess.run([sys.executable, "studio_app.py"], timeout=30, check=True)
+          text = until("window visible", 20)
+          print("::notice::from the tray: " + "; ".join(line.split("startup ")[1] for line in text.splitlines() if "startup " in line))
+          assert "key helper ready" in text and "window visible" in text, text[-1500:]
+          subprocess.run([sys.executable, "studio_app.py", "--quit"], timeout=40, check=True)
+          assert app.wait(5) is not None
       # Readable without signing in, unlike the log.
       - shell: bash
-        run: grep -E "skipped|^timing|^Ran " "$RUNNER_TEMP/tests.txt" | sed "s/^/::notice::/" || true
+        run: cat "$RUNNER_TEMP/tests.txt" "$RUNNER_TEMP/window.txt" | grep -E "skipped|^timing|^Ran " | sed "s/^/::notice::/" || true
       - if: failure()
         shell: python
         run: |
           import os, pathlib, re
-          text = pathlib.Path(os.environ["RUNNER_TEMP"], "tests.txt").read_text("utf-8", "replace")
+          files = [pathlib.Path(os.environ["RUNNER_TEMP"], n) for n in ("tests.txt", "window.txt")]
+          text = "\n".join(f.read_text("utf-8", "replace") for f in files if f.exists())
           for part in re.split(r"={60,}\n", text)[1:9] or [text[-3000:]]:
               body = part[:1200] + ("\n...\n" + part[-1800:] if len(part) > 3000 else part[1200:])
               print("::error::" + body.replace("%", "%25").replace("\r", "").replace("\n", "%0A"))
@@ -201,19 +225,33 @@ jobs:
           if ((Get-ItemProperty $run).'BabeaT Studio' -notmatch '--tray$') { throw 'Autostart is not set' }
           python prepare.py
           if ($LASTEXITCODE) { throw 'The models did not arrive' }
-          $studio = Start-Process $app -PassThru
           $log = "$env:LOCALAPPDATA/BabeaVoice/logs/studio.log"
-          $text = ''
-          for ($i = 0; $i -lt 90 -and -not ($text -match 'page ready' -and $text -match 'models ready'); $i++) {
-            Start-Sleep 1
-            if (Test-Path $log) { $text = Get-Content $log -Raw -Encoding UTF8 }
+          function Wait-Log($what, $seconds) {
+            for ($i = 0; $i -lt 2 * $seconds; $i++) {
+              if (Test-Path $log) { $text = Get-Content $log -Raw -Encoding UTF8; if ($text -match $what) { return } }
+              Start-Sleep -Milliseconds 500
+            }
+            throw "No '$what' in the log: $text"
           }
-          $text -split "`n" | Where-Object { $_ -match 'startup ' } | ForEach-Object { "::notice::installed: $($_ -replace '.*startup ')" }
-          Stop-Process $studio -Force
-          if ($text -notmatch 'page ready' -or $text -notmatch 'models ready') { throw "The installed program did not start: $text" }
-          Start-Sleep 3
+          # As after logging in: the tray first, then a click.
+          Start-Process $app -ArgumentList '--tray'
+          Wait-Log 'models ready' 120
+          Wait-Log 'page ready' 60
+          Wait-Log 'key helper ready' 5
+          Start-Process $app -Wait
+          Wait-Log 'window visible' 20
+          # Update while it runs, then once more from a double-click.
+          $done = Start-Process $setup -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
+          if ($done.ExitCode) { throw "The update ended with $($done.ExitCode)" }
+          if (Get-Process BabeaTStudio -ErrorAction SilentlyContinue) { throw 'The old one still runs after the update' }
+          Remove-Item $log
+          Start-Process $app
+          Wait-Log 'window visible' 90
+          Wait-Log 'models ready' 90
+          Get-ChildItem "$env:LOCALAPPDATA/BabeaVoice/logs" -Filter 'studio.log*' | Get-Content -Encoding UTF8 | Where-Object { $_ -match 'startup ' } | ForEach-Object { "::notice::installed: $($_ -replace '.*startup ')" }
           Start-Process "$env:LOCALAPPDATA/Programs/BabeaT Studio/unins000.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES' -Wait
           if ((Get-ItemProperty $run).'BabeaT Studio') { throw 'Autostart is still set' }
+          if (Get-Process BabeaTStudio -ErrorAction SilentlyContinue) { throw 'It still runs after its removal' }
           if (-not (Test-Path "$env:LOCALAPPDATA/BabeaVoice/Workflows")) { throw 'The settings are gone' }
       - name: Publish
         env:

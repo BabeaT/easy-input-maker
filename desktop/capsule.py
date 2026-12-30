@@ -50,9 +50,7 @@ class Capsule(QWidget):
         self.setAttribute(Qt.WA_ShowWithoutActivating)
         self.setFocusPolicy(Qt.NoFocus)
         self.resize(W, H)
-        self.display = _family(("Anton", "Rubik Spray Paint"), "Impact")
-        self.hand = _family(("LXGW WenKai Screen", "LXGW WenKai", "KaiTi", "楷体"), "Microsoft YaHei UI")
-        self.mono = _family(("Cascadia Code", "Consolas"), "Courier New")
+        self.pick_fonts()
         self.state = "idle"
         self.tag = "CLEAN"
         self.msg = ""
@@ -77,6 +75,13 @@ class Capsule(QWidget):
         self._noactivate_done = False
 
     # ---------- public API ----------
+    def pick_fonts(self):
+        """Again when our own fonts have been loaded."""
+        self.display = _family(("Anton", "Rubik Spray Paint"), "Impact")
+        self.hand = _family(("LXGW WenKai Screen", "LXGW WenKai", "KaiTi", "楷体"), "Microsoft YaHei UI")
+        self.mono = _family(("Cascadia Code", "Consolas"), "Courier New")
+        self.update()
+
     def start(self, tag, hint, place=None):
         self.hider.stop()
         self.place, self.paused_at, self.waiting, self.source = place, None, "", ""

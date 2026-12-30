@@ -4,11 +4,12 @@ Only keys present in ``bindings`` are claimed; they are swallowed so they never
 reach other programs (for example right Win would otherwise open Start).
 Esc is claimed only while ``escape_active()`` is true. Synthetic input
 (our own paste keystrokes) is ignored. Callbacks run on the hook thread and
-must return quickly: the caller should only queue/emit.
+must return quickly: the caller should only queue/emit. Every key stroke on
+the computer waits for this callback, so it runs in a small process of its own
+(keyhelper.py).
 """
 import ctypes
 import threading
-import time
 from ctypes import wintypes
 
 WH_KEYBOARD_LL = 13
@@ -40,13 +41,14 @@ def _user32():
 
 
 class KeyHook:
-    def __init__(self, on_key, on_escape, escape_active):
+    def __init__(self, on_key, on_escape, escape_active, on_typed=lambda: None):
         self.on_key = on_key            # (action, is_down, vk)
         self.on_escape = on_escape      # ()
         self.escape_active = escape_active
         self.bindings = {}
         self.held = set()
-        self.last_typed = 0.0           # last key the user pressed for another program
+        self.on_typed = on_typed        # () the user pressed a key for another program
+        self.injected = False           # tests only: also hear keys sent by programs
         self.thread = None
         self.thread_id = None
         self.ready = threading.Event()
@@ -105,7 +107,7 @@ class KeyHook:
         try:
             if code == 0:
                 kb = ctypes.cast(lparam, ctypes.POINTER(KBDLLHOOKSTRUCT)).contents
-                if not kb.flags & LLKHF_INJECTED:
+                if self.injected or not kb.flags & LLKHF_INJECTED:
                     vk = kb.vkCode
                     down = wparam in (WM_KEYDOWN, WM_SYSKEYDOWN)
                     action = self.bindings.get(vk)
@@ -122,7 +124,7 @@ class KeyHook:
                         self.on_escape()
                         return 1
                     if down:
-                        self.last_typed = time.monotonic()
+                        self.on_typed()
         except Exception:
             pass  # never let an exception break system keyboard input
         return self._u.CallNextHookEx(None, code, wparam, lparam)

@@ -2,10 +2,13 @@
 
 Run:  .venv/Scripts/pythonw.exe studio_app.py           (opens the book)
       .venv/Scripts/pythonw.exe studio_app.py --tray    (autostart: tray only)
+      studio_app.py --quit   ends a running Studio (used by the installer)
+      studio_app.py --keys   the keyboard helper, see keyhelper.py
 """
 import time
 
 BEGAN = time.monotonic()
+import functools  # noqa: E402
 import json  # noqa: E402
 import logging  # noqa: E402
 import os  # noqa: E402
@@ -15,12 +18,24 @@ import traceback  # noqa: E402
 from logging.handlers import RotatingFileHandler  # noqa: E402
 from pathlib import Path  # noqa: E402
 
+VERSION = "3.3.0"
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from wake import APP_KEY, wake_running  # noqa: E402
+from wake import APP_KEY, claim, stop_running  # noqa: E402
 
-if __name__ == "__main__" and "--tray" not in sys.argv and wake_running():
-    sys.exit(0)
+CLAIMED = ""
+if __name__ == "__main__":  # before anything heavy is loaded
+    if "--keys" in sys.argv:
+        try:
+            from keyhelper import serve
+            sys.exit(serve(sys.argv[-1]))
+        except Exception:
+            sys.exit(1)     # no error window; the program starts it again
+    if "--quit" in sys.argv:
+        sys.exit(stop_running())
+    CLAIMED = claim(VERSION, "--tray" in sys.argv)
+    if not CLAIMED:
+        sys.exit(0)
 
 os.chdir(HERE)
 if "--data-dir" in sys.argv:
@@ -37,9 +52,9 @@ if "--model-dir" in sys.argv:
     os.environ["BABEAT_MODEL_DIR"] = str(Path(sys.argv[index + 1]).resolve())
     del sys.argv[index:index + 2]
 
-from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal, Slot  # noqa: E402
+from PySide6.QtCore import QEventLoop, QObject, Qt, QTimer, QUrl, Signal, Slot  # noqa: E402
 from PySide6.QtGui import QAction, QActionGroup, QColor, QFont, QFontDatabase, QIcon, QPainter, QPixmap  # noqa: E402
-from PySide6.QtNetwork import QLocalServer, QLocalSocket  # noqa: E402
+from PySide6.QtNetwork import QLocalServer  # noqa: E402
 from PySide6.QtWidgets import QApplication, QFileDialog, QMainWindow, QMenu, QSplashScreen, QSystemTrayIcon  # noqa: E402
 
 import apps  # noqa: E402
@@ -51,9 +66,11 @@ import workflows  # noqa: E402
 from capsule import Capsule  # noqa: E402
 from machine import VOICE_ACTIONS, DictationMachine  # noqa: E402
 
-VERSION = "3.3.0"
-FREE_WEB_MS = 60_000  # the closed book gives its web engine memory back after this
-ENGINE_WAIT_MS = 6_000  # load the speech models by then even if the window is not up
+FREE_WEB_MS = 60_000    # on a computer short of memory the closed book gives its web engine back
+ROOMY_BYTES = 1_500_000_000  # with this much free memory the book stays ready
+PREPARE_MS = 3_000      # after the models: get the window ready while nobody waits for it
+PAGE_WAIT_MS = 6_000    # show the window and load the models by then even if the page is not up
+QUIT_MS = 8_000         # leave by then even if the keyboard does not answer
 FONTS = HERE / "ui" / "fonts"
 BRAND_ICON = HERE / "ui" / "brand" / "studio.ico"
 BRAND_MARK = HERE / "ui" / "brand" / "studio.png"
@@ -103,12 +120,21 @@ def opening_picture():
     return pm
 
 
-def load_fonts():
-    if FONTS.is_dir():
-        for f in FONTS.glob("*.ttf"):
-            QFontDatabase.addApplicationFont(str(f))
+def splash_screen():
+    splash = QSplashScreen(opening_picture(), Qt.WindowStaysOnTopHint)
+    splash.show()
+    QApplication.processEvents(QEventLoop.ExcludeUserInputEvents)
+    return splash
 
 
+def load_fonts(names=("Anton-Regular.ttf", "LXGWWenKaiScreen.ttf")):
+    """What the bar on the screen uses. The page loads its own (app.css)."""
+    for name in names:
+        if (FONTS / name).is_file():
+            QFontDatabase.addApplicationFont(str(FONTS / name))
+
+
+@functools.lru_cache
 def tray_icon(state):
     pm = QPixmap(64, 64)
     pm.fill(Qt.transparent)
@@ -123,6 +149,83 @@ def tray_icon(state):
     p.drawEllipse(47, 47, 16, 16)
     p.end()
     return QIcon(pm)
+
+
+def roomy():
+    """Enough free memory to keep a few hundred MB for a hidden window?"""
+    if sys.platform != "win32":
+        return True
+    import ctypes
+
+    class Status(ctypes.Structure):
+        _fields_ = [("length", ctypes.c_ulong), ("load", ctypes.c_ulong)] + [
+            (n, ctypes.c_ulonglong) for n in ("total", "free", "page_total", "page_free", "all", "all_free", "more")]
+    status = Status(length=ctypes.sizeof(Status))
+    return not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)) or status.free > ROOMY_BYTES
+
+
+def warm_files():
+    """Have Windows read (and scan) the web engine's files, so that loading
+    it afterwards does not hold up the program."""
+    import PySide6
+    folder = Path(PySide6.__file__).parent
+    for file in [f for pattern in ("*WebEngine*", "resources/*", "Qt/resources/*", "Qt/lib/*WebEngine*") for f in folder.glob(pattern)]:
+        try:
+            with file.open("rb") as f:
+                while f.read(1 << 20):
+                    pass
+        except OSError:
+            pass
+
+
+class Door(QObject):
+    """Where other starts of Studio knock; see wake.py for what they say."""
+
+    def __init__(self):
+        super().__init__()
+        self.app, self.waiting, self.guests = None, [], []
+        self.server = QLocalServer(self)
+        self.server.newConnection.connect(self.visitor)
+        QLocalServer.removeServer(APP_KEY)  # left behind by a crash; nothing to do on Windows
+        self.server.listen(APP_KEY)
+
+    def visitor(self):
+        while (guest := self.server.nextPendingConnection()) is not None:
+            self.guests.append(guest)
+            guest.readyRead.connect(functools.partial(self.read, guest))
+            guest.disconnected.connect(functools.partial(self.gone, guest))
+            # Hanging up at once would throw the answer away.
+            QTimer.singleShot(5000, functools.partial(self.gone, guest))
+            self.read(guest)
+
+    def read(self, guest):
+        if guest not in self.guests or guest.property("heard"):
+            return
+        word = bytes(guest.readAll()).decode("ascii", "ignore").strip()
+        if word:
+            guest.setProperty("heard", True)
+            guest.write(VERSION.encode())
+            guest.flush()
+            self.act(word)
+
+    def gone(self, guest):
+        if guest in self.guests:
+            self.guests.remove(guest)
+            guest.close()
+            guest.deleteLater()
+
+    def act(self, word):
+        if self.app is None:
+            self.waiting.append(word)
+        elif word == "quit":
+            self.app.quit()
+        elif word != "hello":
+            self.app.show_window()
+
+    def open_for(self, app):
+        self.app, waiting = app, self.waiting
+        for word in dict.fromkeys(waiting):
+            self.act(word)
 
 
 class Pump(QObject):
@@ -161,7 +264,7 @@ class Bridge(QObject):
 class StudioApp:
     def __init__(self, qapp, show_window, splash=None):
         from deps_win import WinDeps
-        from hotkeys import KeyHook
+        from keyhelper import RemoteHook
         from services import Studio
         lap("code loaded")
         self.qapp = qapp
@@ -179,7 +282,14 @@ class StudioApp:
         self.pump.escape.connect(self.on_escape)
         self.bridge = Bridge(self)
         self.window = self.view = None
+        self.page_up = False            # the page has drawn itself
+        self.wanted = False             # the user waits for the window
+        self.asked_at = None            # since when
         self.pending_nav = None
+        self.crashes = 0
+        self.leaving = self.opening = False
+        self.balloon_page = None        # where a click on the last tray message leads
+        self.getting_ready = False
         self.freer = QTimer()
         self.freer.setSingleShot(True)
         self.freer.timeout.connect(self.free_window)
@@ -187,29 +297,38 @@ class StudioApp:
         self.tray_state = "off"
         self.mic_shown = False
         self._build_tray()
-        self.hook = KeyHook(lambda a, d, vk: self.pump.key.emit(a, d, vk), lambda: self.pump.escape.emit(),
-                            lambda: self.studio.session is not None or self.studio.pick is not None)
+        self.hook = RemoteHook(lambda a, d, vk: self.pump.key.emit(a, d, vk), lambda: self.pump.escape.emit(),
+                               lambda: self.pump.core.emit("no_keys", "{}"))
         self.studio.typed_at = lambda: self.hook.last_typed
+        self.escaper = QTimer()         # Esc is ours only while there is something to stop
+        self.escaper.setInterval(300)
+        self.escaper.timeout.connect(self.sync_escape)
         self.apply_bindings()
-        try:
-            self.hook.start()
-        except OSError:
-            log.error("keyboard hook failed")
-            self.tray.showMessage("BabeaT Studio", "键盘钩子安装失败，实体键暂时不能开麦", QSystemTrayIcon.Warning)
+        self.hook.start()
         # The models take disk and processor time the window needs first.
         self.studio.start(engine=not show_window)
         if show_window:
-            QTimer.singleShot(ENGINE_WAIT_MS, self.opened)
             self.show_window()
+            self.asked_at = BEGAN
             lap("window created")
+        QTimer.singleShot(0, self.capsule_fonts)
 
-    def opened(self, *_):
-        """The page is up, or is taking too long. Safe to call again."""
-        if self.splash is not None:
-            self.splash.close()
-            self.splash = None
-            lap("page ready")
-        self.studio.start_engine()
+    def capsule_fonts(self):
+        """A big file, so it is read in the background first."""
+        def run():
+            for file in FONTS.glob("LXGW*.ttf"):
+                try:
+                    file.read_bytes()
+                except OSError:
+                    pass
+            self.pump.core.emit("fonts", "{}")
+        threading.Thread(target=run, daemon=True).start()
+
+    def sync_escape(self):
+        on = self.studio.session is not None or self.studio.pick is not None
+        self.hook.set_escape(on)
+        if on != self.escaper.isActive():
+            self.escaper.start() if on else self.escaper.stop()
 
     # ---------- tray ----------
     def _build_tray(self):
@@ -241,7 +360,7 @@ class StudioApp:
         menu.addSeparator()
         menu.addAction("打开本子", self.show_window)
         menu.addAction("TAPES 往日", lambda: self.show_window("tapes"))
-        menu.addAction("导出排查日志", lambda: self.safe(self.studio.export_log))
+        menu.addAction("导出排查日志", lambda: self.later(self.studio.export_log))
         menu.addSeparator()
         menu.addAction("退出", self.quit)
         self.menu = menu
@@ -249,7 +368,13 @@ class StudioApp:
         self.tray.setContextMenu(menu)
         self.tray.activated.connect(lambda reason: self.show_window()
                                     if reason == QSystemTrayIcon.Trigger else None)
+        self.tray.messageClicked.connect(lambda: self.show_window(self.balloon_page))
         self.tray.show()
+
+    def tell(self, text, page=None, icon=QSystemTrayIcon.Warning):
+        """A message from the tray; clicking it opens ``page``."""
+        self.balloon_page = page
+        self.tray.showMessage("BabeaT Studio", text, icon)
 
     def set_tray(self, state):
         if state != self.tray_state:
@@ -294,85 +419,209 @@ class StudioApp:
         try:
             fn(*args)
         except Exception as exc:
-            self.tray.showMessage("BabeaT Studio", self.deps.message(exc, "操作失败"), QSystemTrayIcon.Warning)
+            self.tell(self.deps.message(exc, "操作失败"))
+
+    def later(self, fn):
+        """Like safe(), for what waits for the keyboard."""
+        def run():
+            try:
+                fn()
+            except Exception as exc:
+                self.pump.core.emit("toast", json.dumps({"msg": self.deps.message(exc, "操作失败"), "kind": "admin"}))
+        threading.Thread(target=run, daemon=True).start()
 
     # ---------- window ----------
+    # Built once, then only hidden and shown again: opening it is what takes
+    # long. In tray mode it is built when the models are up and nobody waits.
     def free_window(self):
         """The web engine keeps a few hundred MB even while hidden."""
-        if self.window is None or self.window.isVisible():
+        if self.window is not None and not self.window.isVisible():
+            self.drop_window()
+
+    def drop_window(self):
+        window, self.window, self.view, self.page_up = self.window, None, None, False
+        if window is not None:
+            window.takeCentralWidget().deleteLater()
+            window.deleteLater()
+
+    def prepare_window(self):
+        """Get the window ready in the background."""
+        if self.window is not None or self.leaving or self.getting_ready:
             return
-        window, self.window, self.view = self.window, None, None
-        window.takeCentralWidget().deleteLater()
-        window.deleteLater()
+        if self.studio.session or self.studio.meeting.running:
+            QTimer.singleShot(10_000, self.prepare_window)
+            return
+        if not roomy():
+            log.info("little free memory, the window is made when it is needed")
+            return
+        self.getting_ready = True
+
+        def run():
+            warm_files()
+            self.pump.core.emit("warm", "{}")
+        threading.Thread(target=run, name="studio-warm", daemon=True).start()
 
     def show_window(self, page=None):
         self.freer.stop()
-        if self.window is None:
-            from PySide6.QtWebChannel import QWebChannel
-            from PySide6.QtWebEngineCore import QWebEngineSettings
-            from PySide6.QtWebEngineWidgets import QWebEngineView
-
-            class Book(QMainWindow):
-                def closeEvent(inner, event):  # noqa: N805
-                    event.ignore()
-                    inner.hide()
-                    if self.studio.play["on"]:  # the sound lives in this window
-                        self.set_play(False)
-                    self.freer.start(FREE_WEB_MS)
-
-            self.window = Book()
-            self.window.setWindowTitle("BabeaT Studio")
-            self.window.setWindowIcon(QIcon(str(BRAND_ICON)))
-            self.window.resize(1320, 880)
-            self.window.setMinimumSize(1100, 760)
-            class Page(QWebEngineView):
-                """Songs dropped on the window: the page itself would not learn where they are."""
-                def songs(inner, event):  # noqa: N805
-                    if not self.studio.play["on"]:
-                        return []
-                    return [u.toLocalFile() for u in event.mimeData().urls() if u.isLocalFile()]
-
-                def dragEnterEvent(inner, event):  # noqa: N805
-                    if inner.songs(event):
-                        event.acceptProposedAction()
-
-                def dragMoveEvent(inner, event):  # noqa: N805
-                    if inner.songs(event):
-                        event.acceptProposedAction()
-
-                def dropEvent(inner, event):  # noqa: N805
-                    paths = inner.songs(event)
-                    if paths:
-                        event.acceptProposedAction()
-                        self.add_songs(paths)
-
-            view = Page(self.window)
-            view.settings().setAttribute(QWebEngineSettings.PlaybackRequiresUserGesture, False)
-            view.page().permissionRequested.connect(self.on_permission)
-            channel = QWebChannel(view.page())  # dies with the page; the bridge stays
-            channel.registerObject("studio", self.bridge)
-            view.page().setWebChannel(channel)
-            view.setContextMenuPolicy(Qt.NoContextMenu)
-            view.page().setBackgroundColor(QColor("#141414"))  # not a white flash
-            view.loadFinished.connect(self.opened)
-            view.load(QUrl.fromLocalFile(str(HERE / "ui" / "index.html")))
-            self.window.setCentralWidget(view)
-            self.view = view
-            self.pending_nav = page if isinstance(page, str) else None  # the page asks for it in boot()
-        elif isinstance(page, str):
+        page = page if isinstance(page, str) else None
+        if not (self.window is not None and self.window.isVisible()):
+            self.asked_at = time.monotonic()
+        self.wanted = True
+        if self.window is None or not self.page_up:
+            self.pending_nav = page or self.pending_nav  # the page asks for it when it is up
+            if self.opening:        # a second click while the first is being served
+                return
+            self.opening = True
+            try:
+                if self.splash is None:
+                    self.splash = splash_screen()   # an answer to the click, before the slow part
+                if self.window is None:
+                    self.build_window()
+            finally:
+                self.opening = False
+            QTimer.singleShot(PAGE_WAIT_MS, self.present)
+            return
+        if page:
             self.bridge.push.emit("nav", json.dumps({"page": page}))
+        self.present()
+
+    def present(self):
+        """Put the window on the screen: when the page is up, or when that
+        takes too long."""
+        self.studio.start_engine()
+        if self.splash is not None:
+            self.splash.close()
+            self.splash = None
+        if not self.wanted or self.window is None or self.leaving:
+            return
+        self.wanted = False
         if self.window.isMinimized():
             self.window.showNormal()
         self.window.show()
         self.window.raise_()
         self.window.activateWindow()
+        self.bridge.push.emit("shown", "{}")
+
+    def page_ready(self):
+        if self.window is None or self.page_up:
+            return
+        self.page_up = True
+        lap("page ready")
+        if self.pending_nav:  # clicked while the page was already loading
+            self.bridge.push.emit("nav", json.dumps({"page": self.pending_nav}))
+            self.pending_nav = None
+        self.present()
+
+    def page_died(self, how="", code=0):
+        """A graphics driver that restarts can take the page with it."""
+        log.warning("the page ended by itself: %s %s", how, code)
+        self.crashes += 1
+        needed = self.wanted or (self.window is not None and self.window.isVisible())
+        self.drop_window()
+        if needed and self.crashes < 3:
+            self.show_window(self.pending_nav)
+        elif needed:
+            self.wanted, self.crashes = False, 0  # the next click tries again
+            if self.splash is not None:
+                self.splash.close()
+                self.splash = None
+            self.tell("窗口没能打开，再点一次图标试试。一直不行就重启电脑，听写不受影响")
+
+    def build_window(self):
+        from PySide6.QtWebChannel import QWebChannel
+        from PySide6.QtWebEngineCore import QWebEngineSettings
+        from PySide6.QtWebEngineWidgets import QWebEngineView
+
+        class Book(QMainWindow):
+            def closeEvent(inner, event):  # noqa: N805
+                event.ignore()
+                inner.hide()
+                self.keep_place(inner)
+                if self.studio.play["on"]:  # the sound lives in this window
+                    self.set_play(False)
+                if not roomy():
+                    self.freer.start(FREE_WEB_MS)
+
+        class Page(QWebEngineView):
+            """Songs dropped on the window: the page itself would not learn where they are."""
+            def songs(inner, event):  # noqa: N805
+                if not self.studio.play["on"]:
+                    return []
+                return [u.toLocalFile() for u in event.mimeData().urls() if u.isLocalFile()]
+
+            def dragEnterEvent(inner, event):  # noqa: N805
+                if inner.songs(event):
+                    event.acceptProposedAction()
+
+            def dragMoveEvent(inner, event):  # noqa: N805
+                if inner.songs(event):
+                    event.acceptProposedAction()
+
+            def dropEvent(inner, event):  # noqa: N805
+                paths = inner.songs(event)
+                if paths:
+                    event.acceptProposedAction()
+                    self.add_songs(paths)
+
+        window = Book()
+        window.setWindowTitle("BabeaT Studio")
+        window.setWindowIcon(QIcon(str(BRAND_ICON)))
+        window.setMinimumSize(1100, 760)
+        room = self.qapp.primaryScreen().availableGeometry()
+        window.resize(min(1320, room.width()), min(880, room.height()))
+        try:
+            window.restoreGeometry(self.place_file().read_bytes())
+        except OSError:
+            pass
+        view = Page(window)
+        view.settings().setAttribute(QWebEngineSettings.PlaybackRequiresUserGesture, False)
+        page = view.page()
+        page.permissionRequested.connect(self.on_permission)
+        page.renderProcessTerminated.connect(lambda how, code: QTimer.singleShot(
+            0, lambda: self.view is view and self.page_died(how.name, code)))
+        channel = QWebChannel(page)  # dies with the page; the bridge stays
+        channel.registerObject("studio", self.bridge)
+        page.setWebChannel(channel)
+        view.setContextMenuPolicy(Qt.NoContextMenu)
+        page.setBackgroundColor(QColor("#141414"))  # not a white flash
+        window.setCentralWidget(view)
+        self.window, self.view, self.page_up = window, view, False
+        view.load(QUrl.fromLocalFile(str(HERE / "ui" / "index.html")))
+
+    @staticmethod
+    def place_file():
+        return core.DATA / "window.bin"
+
+    def keep_place(self, window):
+        try:
+            self.place_file().write_bytes(bytes(window.saveGeometry()))
+        except OSError:
+            pass
 
     def quit(self):
+        """Gone from the screen at once; saying goodbye to the keyboard may take seconds."""
+        if self.leaving:
+            return
+        self.leaving = True
         self.hook.stop()
-        self.studio.close()
-        self.capsule.hide_now()
         self.tray.hide()
-        self.qapp.quit()
+        self.capsule.hide_now()
+        if self.window is not None:
+            if self.window.isVisible():
+                self.keep_place(self.window)
+            self.window.hide()
+
+        def run():
+            try:
+                self.studio.close()
+            finally:
+                self.pump.core.emit("bye", "{}")
+        threading.Thread(target=run, daemon=True).start()
+        QTimer.singleShot(QUIT_MS, self.leave)
+
+    def leave(self):
+        self.drop_window()
+        QTimer.singleShot(0, self.qapp.quit)
 
     # ---------- keys ----------
     def hint(self):
@@ -512,10 +761,36 @@ class StudioApp:
     def on_capsule_click(self):
         if self.capsule.state == "error":
             self.capsule.hide_now()
-            self.show_window("rules")
+            self.show_window("prep" if self.studio.engine_state == "error" else "rules")
 
     # ---------- core events ----------
     def on_core(self, kind, payload_json):
+        if kind == "bye":
+            self.leave()
+        if self.leaving:
+            return
+        self.sync_escape()
+        if kind == "page_ready":
+            self.page_ready()
+            return
+        if kind == "painted":
+            if self.asked_at is not None:
+                log.info("startup window visible %.2fs after the click", time.monotonic() - self.asked_at)
+                self.asked_at = None
+            return
+        if kind == "warm":
+            self.getting_ready = False
+            if self.window is None:
+                self.build_window()
+                lap("window prepared")
+            return
+        if kind == "fonts":
+            load_fonts()
+            self.capsule.pick_fonts()
+            return
+        if kind == "no_keys":
+            self.tell("键盘监听没装上，实体键暂时不能开麦。重启 Studio 再试")
+            return
         if kind == "pick_import":
             self.pick_import()
             return
@@ -614,7 +889,9 @@ class StudioApp:
             self.tooltip()
             self.reload_action.setVisible(p.get("state") == "error")
             if p.get("state") == "error":
-                self.tray.showMessage("BabeaT Studio", p.get("msg") or "模型不可用", QSystemTrayIcon.Warning)
+                self.tell(p.get("msg") or "模型不可用", "prep")
+            if not loading and self.window is None:
+                QTimer.singleShot(PREPARE_MS, self.prepare_window)
             if self.tray_state in ("off", "ready", "live"):
                 self.set_tray(self.idle_tray_state())
         elif kind == "meeting":
@@ -624,7 +901,7 @@ class StudioApp:
                 c.done("会议麦克风已接通" + (" · 静音中" if p.get("muted") else ""))
             self.mic_shown = on_air
             if p.get("error"):
-                self.tray.showMessage("BabeaT Studio", p["error"], QSystemTrayIcon.Warning)
+                self.tell(p["error"], "live")
             if self.tray_state in ("off", "ready", "live"):
                 self.set_tray(self.idle_tray_state())
         elif kind == "play":
@@ -637,7 +914,7 @@ class StudioApp:
                 act.setChecked(act.data() == p.get("default_flow"))
         elif kind == "toast":
             if p.get("kind") in ("battery", "admin") or self.studio.session:
-                self.tray.showMessage("BabeaT Studio", p.get("msg", ""), QSystemTrayIcon.Warning)
+                self.tell(p.get("msg", ""))
             else:
                 c.warn("…", p.get("msg", ""), 3000)
         if self.window is not None and kind not in ("preview", "level", "ai_delta"):
@@ -651,7 +928,7 @@ class StudioApp:
             c.hide_now()
         elif state == "note":
             if self.studio.session:  # the bar belongs to the recording
-                self.tray.showMessage("BabeaT Studio", p.get("msg", ""), QSystemTrayIcon.Information)
+                self.tell(p.get("msg", ""), icon=QSystemTrayIcon.Information)
             else:
                 c.warn("HOLD UP", p.get("msg", ""))
         elif state == "pasted":
@@ -664,6 +941,9 @@ class StudioApp:
     # ---------- API for the web UI ----------
     def api(self, method, args):
         s = self.studio
+        if method in ("pageReady", "painted"):
+            self.pump.core.emit("page_ready" if method == "pageReady" else "painted", "{}")
+            return True
         if method == "boot":
             devices = {}
             try:
@@ -811,6 +1091,8 @@ class StudioApp:
         if method == "importAll":
             self.pump.core.emit("pick_import", "{}")
             return True
+        if method == "takeOver":
+            return s.take_over(VERSION)
         if method == "checkUpdate":
             return s.check_update(VERSION)
         if method == "openDownloads":
@@ -821,6 +1103,23 @@ class StudioApp:
             os.startfile(str(core.DATA))
             return True
         raise ValueError("未知操作")
+
+
+def describe_places():
+    """For the log: which folders hold what, without their paths."""
+    import places
+    import prepare
+    import recognizer
+    normal = recognizer.ROOT == places.local_appdata() / places.HOME / "Models"
+    here = {name: "here" if prepare.complete(recognizer.ROOT / name, files) else "missing" for name, files, _, _ in prepare.MODELS}
+    log.info("model files at launch: final=%s live=%s folder=%s pid=%s", here[prepare.FINAL], here[prepare.LIVE],
+             "normal" if normal else "given", os.getpid())
+    others = [(who or "other", prepare.missing(folder / "Models")) for folder, who in places.homes()
+              if folder / "Models" != recognizer.ROOT]
+    for who, gone in others:
+        log.info("another Studio folder (%s): %d of %d models", who, len(prepare.MODELS) - len(gone), len(prepare.MODELS))
+    if places.inside():
+        log.info("started from inside a Store app: %s", places.inside())
 
 
 def main():
@@ -835,27 +1134,12 @@ def main():
     qapp.setWindowIcon(QIcon(str(BRAND_ICON)))
     tray_only = "--tray" in sys.argv
 
-    probe = QLocalSocket()
-    probe.connectToServer(APP_KEY)
-    if probe.waitForConnected(300):
-        probe.write(b"show")
-        probe.flush()
-        probe.waitForBytesWritten(300)
-        return 0
-    QLocalServer.removeServer(APP_KEY)
-    server = QLocalServer()
-    server.listen(APP_KEY)
-
+    door = Door()
     splash = None
     if not tray_only:
-        splash = QSplashScreen(opening_picture(), Qt.WindowStaysOnTopHint)
-        splash.show()
-        qapp.processEvents()
+        splash = splash_screen()
         lap("splash")
-    load_fonts()
-    from recognizer import LIVE, FINAL
-    log.info("model files at launch: live_tokens=%s final_tokens=%s pid=%s",
-             (LIVE / "tokens.txt").is_file(), (FINAL / "tokens.txt").is_file(), os.getpid())
+    describe_places()
     if "--startup-diagnostic" in sys.argv:
         # Workspace-local evidence remains visible if Windows redirects per-user app data.
         evidence = HERE / ".venv" / "studio-startup.log"
@@ -863,19 +1147,15 @@ def main():
         handler = RotatingFileHandler(evidence, maxBytes=64_000, backupCount=1, encoding="utf-8")
         handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
         log.addHandler(handler)
-        log.info("model files at launch: live_tokens=%s final_tokens=%s pid=%s",
-                 (LIVE / "tokens.txt").is_file(), (FINAL / "tokens.txt").is_file(), os.getpid())
+        describe_places()
     app = StudioApp(qapp, show_window=not tray_only, splash=splash)
 
-    def on_connection():
-        conn = server.nextPendingConnection()
-        if conn:
-            conn.close()
-        app.show_window()
-    server.newConnection.connect(on_connection)
-    log.info("started %s", VERSION)
+    door.open_for(app)
+    log.info("started %s%s", VERSION, ", took over from an older one" if CLAIMED == "replaced" else "")
     return qapp.exec()
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    code = main()
+    logging.shutdown()
+    os._exit(code)  # everything is closed; the web engine may crash while Python clears up

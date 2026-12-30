@@ -5,9 +5,12 @@ network, HID, sounds, registry) goes through ``deps`` so the whole loop can be
 tested with fakes. ``emit(kind, payload)`` is called from worker threads; the
 UI layer must marshal it to its own thread. User text is never logged.
 """
+import json
+import logging
 import queue
 import re
 import shutil
+import tempfile
 import threading
 import time
 import wave
@@ -33,6 +36,7 @@ import workflows
 from history import History
 from lights import Lights
 
+log = logging.getLogger("studio.core")
 RATE = 16000
 LANGUAGES = ("auto", "zh", "en", "yue", "ja", "ko")
 FLOW_ORDER = tuple(flows.FLOWS)
@@ -49,6 +53,7 @@ BATTERY_S = 300
 PAUSE_LIMIT_S = 600
 LOW_BATTERY = 15
 LOAD_RETRY_S = (2, 5)
+NO_MODELS = "这台电脑上还没有语音模型，去「装机」下载"
 SLEEP_MINUTES = (5, 15, 30, 60, 120, 0)  # 0: never
 
 
@@ -226,6 +231,7 @@ class Studio:
         self.history = History(data_dir or core.DATA, audio_hours=24)
         self.engine = None
         self.engine_state, self.engine_msg = "loading", ""
+        self.engine_kind = ""           # an error is "missing" files or a "failed" load
         self.engine_ready = threading.Event()
         self.engine_started = False
         self.session = None
@@ -292,7 +298,7 @@ class Studio:
 
     def _start_engine(self):
         self.engine_ready.clear()
-        self.engine_state, self.engine_msg = "loading", ""
+        self.engine_state, self.engine_msg, self.engine_kind = "loading", "", ""
         self.emit("engine", self.engine_status())
         threading.Thread(target=self._load_engine, name="studio-engine", daemon=True).start()
 
@@ -317,6 +323,7 @@ class Studio:
         return self.engine_status()
 
     def _load_engine(self):
+        msg = kind = ""
         for wait in LOAD_RETRY_S + (None,):
             try:
                 rec = self.deps.recognizer(self.cfg.get("asr_language") or "auto")
@@ -328,17 +335,38 @@ class Studio:
                 self.engine_state, self.engine_msg = "ready", rec.notice or ""
                 break
             except Exception as exc:
-                self.engine_state = "error"
-                self.engine_msg = self.deps.message(exc, "模型加载失败，去 RULES 的「装机」里检查")
-            # A virus scanner or a full memory often clears up in seconds.
+                kind = "missing" if self._no_models() else "failed"
+                msg = NO_MODELS if kind == "missing" else self.deps.message(exc, f"模型加载失败（{type(exc).__name__}）")
+                log.info("model load did not work (%s): %s", kind, msg)
+            # A virus scanner or a full memory often clears up in seconds, so
+            # this is still "loading" until the last try has failed.
             if wait is None or self.closed.wait(wait):
+                self.engine_msg, self.engine_kind, self.engine_state = msg, kind, "error"
                 break
-            self.engine_state = "loading"
-            self.emit("engine", self.engine_status())
         self.engine_ready.set()
         self.emit("engine", self.engine_status())
         if self.engine is not None:
             self._recover()
+            self._adopt_models()
+
+    def _no_models(self):
+        try:
+            gone = prepare.missing(self.deps.model_root(), self.deps.other_models())
+        except Exception:
+            return False
+        return len(gone) == len(prepare.MODELS)
+
+    def _adopt_models(self):
+        """Loaded from another app's folder: bring the files home."""
+        try:
+            got = prepare.adopt(self.deps.model_root(), self.deps.other_models())
+        except OSError as exc:
+            log.info("models stay where they were found (%s)", type(exc).__name__)
+            return
+        if got:
+            log.info("models copied from another folder: %d", len(got))
+            self.job_note["models"] = "在别的软件的文件夹里找到了模型，已经搬到正常位置"
+            self.emit("setup", self.job)
 
     def _recover(self):
         """Finish recordings that a crash or power loss interrupted."""
@@ -360,6 +388,11 @@ class Studio:
             self.emit("history", {})
 
     def _housekeeping(self):
+        try:
+            if self.deps.mend_autostart():
+                log.info("autostart pointed to another copy of Studio, corrected")
+        except Exception:
+            pass
         while not self.closed.is_set():
             try:
                 self.history.purge_audio()
@@ -430,7 +463,7 @@ class Studio:
                                            "要在里面用，请右键用管理员身份打开 BabeaT Studio", "kind": "admin"})
 
     def engine_status(self):
-        return dict(state=self.engine_state, msg=self.engine_msg)
+        return dict(state=self.engine_state, msg=self.engine_msg, kind=self.engine_kind)
 
     # ---------- settings ----------
     def triggers(self):
@@ -1133,17 +1166,46 @@ class Studio:
                 return ask()
             except Exception:
                 return fallback
-        lacks = look(lambda: prepare.missing(self.deps.model_root()), [])
+        lacks = look(lambda: prepare.missing(self.deps.model_root(), self.deps.other_models()), [])
         cables = look(lambda: self.deps.devices()["cables"], [])
         auto = look(self.deps.autostarts, bool(self.cfg.get("autostart")))
         if auto != bool(self.cfg.get("autostart")):  # set by the installer, or removed in Windows
             self.cfg["autostart"] = auto
             core.save(self.cfg)
         return dict(models=not lacks, cable=bool(cables), autostart=auto,
+                    where=str(look(self.deps.model_root, "")), inside=look(self.deps.inside, ""),
+                    other=look(lambda: {k: self._other_data()[k] for k in ("who", "when")}, None),
                     speaker_is_cable=look(self.deps.speaker_is_cable, False),
                     usb=self.kb["usb"], link=self.deps.link_state(),
                     key=bool(look(lambda: self.deps.read_key(self.cfg.get("ai_url") or flows.DEFAULT_URL), None)),
                     job=self.job, notes=dict(self.job_note), seen=bool(self.cfg.get("onboarded")))
+
+    def _other_data(self):
+        """Settings or workflows saved while Studio (or an AI assistant that
+        edits them) ran inside a Store app: dict(folder, who, when) or None."""
+        best = None
+        for folder, who in self.deps.other_homes():
+            times = [f.stat().st_mtime for f in (folder / "settings.json", *folder.glob("Workflows/*.md")) if f.is_file()]
+            if times and (best is None or max(times) > best["at"]):
+                best = dict(folder=folder, who=who, at=max(times))
+        if best:
+            best["when"] = time.strftime("%Y-%m-%d %H:%M", time.localtime(best["at"]))
+        return best
+
+    def take_over(self, version):
+        """Bring that other data here, the way a file from another computer
+        comes in: checked, and with a backup of what is here now."""
+        if not (other := self._other_data()):
+            raise StudioError("没有找到另一份数据")
+        folder = other["folder"]
+        try:
+            cfg = core.DEFAULTS | json.loads((folder / "settings.json").read_text("utf-8"))
+        except (OSError, ValueError, TypeError):
+            cfg = dict(self.cfg)  # only the workflows are there
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "other.zip"
+            moving.export(path, folder, cfg, workflows.Store(folder / "Workflows"), version)
+            return self.import_all(path, version)
 
     def _setup_job(self, name, work):
         if self.job:
@@ -1176,6 +1238,7 @@ class Studio:
         threading.Thread(target=run, name="studio-setup", daemon=True).start()
 
     def _get_models(self, progress):
+        self._adopt_models()  # nothing is downloaded twice
         prepare.get_models(self.deps.model_root(), progress, self.job_stop.is_set)
         if self.session or not self.engine_ready.is_set():
             return "装好了，重启 Studio 后生效"

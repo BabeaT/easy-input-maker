@@ -49,3 +49,33 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: 
   ValueData: """{app}\BabeaTStudio.exe"" --tray"; Tasks: autostart
 ; Removed with the program, whoever wrote it.
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: "BabeaT Studio"; ValueType: none; Flags: uninsdeletevalue
+
+[Code]
+{ Studio lives in the tray, so it usually runs during an update. Ask it to
+  finish, then end what is left: files in use would stop the update. }
+procedure EndStudio(Knows: Boolean);
+var
+  Code: Integer;
+begin
+  if Knows and FileExists(ExpandConstant('{app}\BabeaTStudio.exe')) then
+    Exec(ExpandConstant('{app}\BabeaTStudio.exe'), '--quit', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/f /im BabeaTStudio.exe', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Sleep(500);
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Text: String;
+  Installed, First: Int64;
+begin
+  { Versions before 3.4.0 do not know --quit and would open their window. }
+  EndStudio(RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{6E0D8B0A-5C1B-4B55-9C0C-7B6A1F2D9E31}_is1', 'DisplayVersion', Text)
+    and StrToVersion(Text, Installed) and StrToVersion('3.4.0', First) and (ComparePackedVersion(Installed, First) >= 0));
+  Result := '';
+end;
+
+procedure CurUninstallStepChanged(Step: TUninstallStep);
+begin
+  if Step = usUninstall then
+    EndStudio(True);
+end;

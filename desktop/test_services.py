@@ -4,6 +4,7 @@ import tempfile
 import threading
 import time
 import unittest
+from pathlib import Path
 
 _tmp = tempfile.TemporaryDirectory()
 os.environ["LOCALAPPDATA"] = _tmp.name  # keep settings away from the real profile
@@ -41,7 +42,7 @@ class FakeDeps:
         self.lights, self.scrolled, self.replaced, self.wireless, self.docs = [], [], [], False, None
         self.capture_started = threading.Event()
         self.selection = "原来的句子"
-        self.studio_fw = True
+        self.studio_fw, self.homes, self.models = True, [], Path(_tmp.name) / "no models"
         self.mic, self.found, self.looks = "EasyInput AI Microphone", None, []
 
     def recognizer(self, language="auto"):
@@ -118,6 +119,10 @@ class FakeDeps:
         return True
 
     def model_root(self): return self.models
+    def other_models(self): return [h / "Models" for h, _ in self.homes]
+    def other_homes(self): return self.homes
+    def inside(self): return ""
+    def mend_autostart(self): return False
     def autostarts(self): return bool(getattr(self, "autostart", False))
     def speaker_is_cable(self): return False
     def open_link(self, url): self.links = getattr(self, "links", []) + [url]
