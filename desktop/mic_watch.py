@@ -9,7 +9,8 @@ import os
 import sys
 from contextlib import contextmanager
 
-QUIET_S = 10.0   # programs let go of the microphone for a moment: do not hang up at once
+QUIET_S = 10.0   # programs let go of the microphone for a moment: the call is not over at once
+KEEP_S = 300.0   # stay on air this long after the last use, so that the next one has sound at once
 RETRY_S = 6.0    # the keyboard was asleep or away: try again this often
 
 
@@ -31,6 +32,7 @@ class Decide:
     def __init__(self):
         self.held = False      # the user switched it off during this call
         self.last_use = None
+        self.over = True       # the last call has ended
         self.retry_at = 0.0
 
     def switched(self, on, in_use):
@@ -40,19 +42,22 @@ class Decide:
     def failed(self, now):
         self.retry_at = now + RETRY_S
 
-    def step(self, now, in_use, running, auto):
-        """-> "start", "stop", "over" (the call ended, nothing to stop) or None"""
+    def step(self, now, in_use, running, auto, keep=KEEP_S):
+        """-> "start", "over" (the call ended), "stop" (nobody came back) or None"""
         if in_use:
-            self.last_use = now
+            self.last_use, self.over = now, False
             return "start" if not running and not self.held and now >= self.retry_at else None
         self.retry_at = 0.0
-        if self.last_use is not None and now - self.last_use < QUIET_S:
+        quiet = now - self.last_use if self.last_use is not None else keep
+        if quiet < QUIET_S:
             return None
         self.held = False
-        if running:
-            return "stop" if auto else None
-        ended, self.last_use = self.last_use is not None, None
-        return "over" if ended else None
+        if running and not auto:
+            return None
+        if not self.over:
+            self.over = True
+            return "over"
+        return "stop" if running and quiet >= keep else None
 
 
 # ---------- Windows ----------

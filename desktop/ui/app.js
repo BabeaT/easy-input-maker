@@ -604,11 +604,11 @@ function renderLive() {
   const cables = (S.devices.cables || []).map(c => `<option ${c === st.cable ? 'selected' : ''}>${esc(c)}</option>`).join('');
   fill('#liveL', `<div class="sp" data-splat="#FF3B2F|14|86|80|130"></div>${h2('LIVE', '会议')}
     <p class="sub">键盘麦克风降噪后送进会议；喇叭还是你的蓝牙音箱。</p>
-    <div class="onair ${m.on ? 'on' : ''}" id="onair" style="margin:14px 0 10px"><span class="box">ON AIR</span><div><div style="font:16px var(--hand)">${m.on ? (m.muted ? '已静音 · 按 PAD 8 或下面的按钮恢复' : m.on_air ? '正在送进会议 · 按 PAD 8 静音' : '正在连接麦克风和虚拟声卡…') : m.users && m.users.length ? '这次先关着，点灯牌重新开播' : st.auto_mic ? '待命中，有软件用麦克风就自动开播' : '点灯牌开播'}</div><div class="meter"><i id="lv"></i></div></div></div>
+    <div class="onair ${m.on ? 'on' : ''}" id="onair" style="margin:14px 0 10px"><span class="box">ON AIR</span><div><div style="font:16px var(--hand)">${m.on ? (m.muted ? '已静音 · 按 PAD 8 或下面的按钮恢复' : m.on_air && m.auto && !(m.users && m.users.length) ? '没有软件在用，先留 5 分钟，再用马上有声音' : m.on_air ? '正在送进会议 · 按 PAD 8 静音' : '正在连接麦克风和虚拟声卡…') : m.users && m.users.length ? '这次先关着，点灯牌重新开播' : st.auto_mic ? '待命中，有软件用麦克风就自动开播' : '点灯牌开播'}</div><div class="meter"><i id="lv"></i></div></div></div>
     ${m.on ? `<button class="btn sm" id="muteBtn">${m.muted ? '取消静音' : '会议静音'}</button>` : ''}
     <div class="route"><span class="n hot">键盘麦克风</span><span class="ar">→</span><span class="n hot">Studio 降噪</span><span class="ar">→</span><span class="n">CABLE Output</span><span class="ar">→</span><span class="n">腾讯会议</span><span class="ar">→</span><span class="n">蓝牙音箱 🔊</span></div>
     ${m.users && m.users.length ? `<p class="sub">正在用麦克风：<b>${m.users.map(esc).join('、')}</b></p>` : ''}
-    ${chk('auto_mic', '有软件要用麦克风时，自动接通', '会议软件或网页选了 CABLE Output，一开麦这里就开播，用完自己停')}
+    ${chk('auto_mic', '有软件要用麦克风时，自动接通', '会议软件或网页选了 CABLE Output，一开麦这里就开播；5 分钟没人用才关，这期间再用不会重新提示')}
     ${chk('autostart', '开机自动放进托盘', '走蓝牙开会，Studio 要在后台开着')}
     <p class="sub">开会时按 PAD 1 记笔记，会议那头自动静音，松开就恢复。</p>
     <div class="row"><span style="font:15px var(--hand)">虚拟声卡</span><select class="inp" id="cableSel" style="flex:1"><option value="">${cables ? '自动' : '没找到，去 RULES 的「装机」里装'}</option>${cables}</select></div>`);

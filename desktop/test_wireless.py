@@ -164,6 +164,33 @@ class Wireless(unittest.TestCase):
             self.assertTrue(audio.rescan())
             end.assert_called_once(); begin.assert_called_once()
 
+    def test_a_dictation_in_a_meeting_keeps_its_own_sound_settings(self):
+        made = []
+        class Enhance:
+            def __init__(self, ns, agc, echo, delay):
+                self.ns, self.blocks = ns, 0
+                made.append(self)
+            def process(self, block, ref=None):
+                self.blocks += 1
+                return np.full(160,self.ns/10,np.float32)
+        @contextmanager
+        def ble(fifo):
+            for _ in range(40): fifo.put(np.zeros(160,np.float32))
+            yield []
+        base = dict(agc=False,echo=False,delay=0)
+        opts = dict(base,ns=1,cable="",voice=dict(base,ns=3))
+        with patch.object(audio,"wasapi_devices",return_value=[]), patch.object(w,"stream",ble), \
+                patch.object(audio,"Enhance",Enhance):
+            stop, taps, tap = threading.Event(), [], Queue()
+            source = audio.capture(w.SOURCE,stop,opts,lambda v:None,taps=taps)
+            self.assertTrue(np.allclose(next(source),.1))
+            self.assertEqual(made[1].blocks,0)          # costs nothing while nobody dictates
+            taps.append(tap)
+            self.assertTrue(np.allclose(next(source),.1))
+            self.assertTrue(np.allclose(tap.get(),.3))
+            stop.set()
+            list(source)
+
     def test_meeting(self):
         cable = "CABLE Input (VB-Audio Virtual Cable)"
         devices = [(2,dict(name=cable,max_output_channels=2)),

@@ -187,6 +187,7 @@ class LinkTests(unittest.TestCase):
             link.show_light(b"b")
             self.until(lambda: board.lights == [b"a", b"b"])
             self.assertIsNone(link.read_status())
+        self.assertEqual(link.read_status(), {"battery_percent": 71})  # and again after a recording
 
     def test_second_user_is_refused(self):
         link = self.link(Keyboard())

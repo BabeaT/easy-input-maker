@@ -49,7 +49,7 @@
       max_minutes: 30, meeting_mute_on_dictation: true, device: '', cable: '', ns: 2, agc: true, echo: false, delay: 100,
       rules: '扣得克斯 => Codex\n巴比特 => BabeaT', prompts: {}, onboarded: true,
       triggers: {F13: 'voice', F14: 'bars', F15: 'edit', F16: 'again', F17: 'mute', F18: 'pause', F19: 'flow_prev', F20: 'flow_next', F21: 'step', F22: 'step_b', F24: 'step_c', RWIN: 'voice', RALT: 'voice'},
-      ai_url: 'https://api.deepseek.com/chat/completions', ai_model: 'deepseek-chat', ai_key: false,
+      ai_url: 'https://api.deepseek.com/chat/completions', ai_model: 'deepseek-flash', ai_key: false,
       terms: 'BabeaT\nDeepSeek\n张姗', local_max_chars: 30, asr_language: 'auto', lights: true, ble_keepalive: true, knob_enter: true, auto_mic: true, meeting_ns: 1, meeting_agc: false,
       apps: {'wechat.exe': {flow: 'dm', paste: null}}, recent_apps: ['wechat.exe', 'code.exe', 'windowsterminal.exe']},
     meeting: {on: false, on_air: false, muted: false},

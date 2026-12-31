@@ -159,6 +159,7 @@ class Meeting:
         s = self.studio
         source = s.source(from_pad=True)  # a meeting is about the keyboard microphone
         opts = s.audio_options(meeting=True)
+        opts["voice"] = s.audio_options()   # for a dictation that listens in
         if not opts.get("cable"):
             raise StudioError("没找到虚拟声卡 VB-CABLE，先去 RULES 的「装机」里安装")
         self.stop_event = threading.Event()
@@ -185,7 +186,9 @@ class Meeting:
             finally:
                 self.running = self.on_air = False
                 state = dict(s.meeting_state(), error=error)
-                if auto and error:  # tried again by itself; tell the user once
+                if auto and error and not s.mic_users:
+                    state["error"] = None   # it was only kept ready; the next use opens it again
+                elif auto and error:  # tried again by itself; tell the user once
                     state["error"] = None if s.mic_told else f"有软件要用麦克风，但没接上：{error}。按一下键盘唤醒它，会自动再试"
                     s.mic_told = True
                 s.emit("meeting", state)
@@ -422,12 +425,15 @@ class Studio:
         """Keep the list of microphones in step with the USB cable, so that a
         recording never has to look. Windows needs a moment after plugging in,
         hence a few looks; none while a microphone is in use."""
+        if self.look_again:
+            self._let_go()
         if self.look_again and self.deps.rescan():
             self.look_again = False
             self.emit("devices", self.deps.devices())
         if not self.mic_looks or bool(self.kb["usb"]) == bool(self.deps.usb_microphone()):
             self.mic_looks = 0
             return
+        self._let_go()
         if self.deps.rescan():
             self.mic_looks -= 1
             if bool(self.kb["usb"]) == bool(self.deps.usb_microphone()):
@@ -438,7 +444,7 @@ class Studio:
         if time.monotonic() < self.battery_due or self.session or self.kb["busy"]:
             return
         usb = self.deps.usb_keyboards()
-        if len(usb) > 1:
+        if len(usb) > 1 or (self.meeting.running and not usb):  # Bluetooth is busy with the sound
             return
         percent = self.deps.battery(usb[0]["path"] if usb else None)
         # Nothing to ask yet (still connecting): look again soon.
@@ -517,6 +523,8 @@ class Studio:
             threading.Thread(target=self._change_language, args=(value,), daemon=True).start()
         if key == "lights" and not value:
             self.lights.q.put("off")
+        if key in ("device", "cable", "ns", "agc", "echo", "delay", "meeting_ns", "meeting_agc"):
+            self._let_go()  # the next use starts with the new settings
         self.emit("settings", self.public_settings())
 
     @staticmethod
@@ -563,7 +571,7 @@ class Studio:
         out = {k: self.cfg.get(k) for k in keys}
         out["triggers"] = self.triggers()
         out["ai_url"] = self.cfg.get("ai_url") or flows.DEFAULT_URL
-        out["ai_model"] = self.cfg.get("ai_model") or flows.DEFAULT_MODEL
+        out["ai_model"] = flows.current_model(out["ai_url"], self.cfg.get("ai_model"))
         out["ai_key"] = bool(self.deps.read_key(out["ai_url"]))
         return out
 
@@ -591,7 +599,7 @@ class Studio:
         self.switch_turn += 1  # a waiting version swap must not paste into this
         self.last_insert = None
         # The sound would be heard by the others in a meeting.
-        if self.cfg.get("sounds", True) and not self.meeting.running:
+        if self.cfg.get("sounds", True) and (not self.meeting.running or self._mic_spare()):
             self.deps.cue("kick")
         if action == "edit":
             def grab():
@@ -617,7 +625,7 @@ class Studio:
         if s and not s.stop.is_set():
             s.stopped_at = time.monotonic()
             s.stop.set()
-            if self.cfg.get("sounds", True) and not self.meeting.running:
+            if self.cfg.get("sounds", True) and (not self.meeting.running or self._mic_spare()):
                 self.deps.cue("snare")
 
     def cancel(self):
@@ -711,12 +719,18 @@ class Studio:
     # ---------- one session ----------
     def _sound(self, s):
         """Raw 100 ms chunks from the microphone or the running meeting."""
-        if self.meeting.running:
-            return self.meeting.tap(s.stop)
+        return self._shared_sound(s) if self.meeting.running else self._own_sound(s, s.from_pad)
+
+    def _shared_sound(self, s):
+        yield from self.meeting.tap(s.stop)
+        if not s.stop.is_set():  # the meeting ended first; the user is still talking
+            yield from self._own_sound(s, False)
+
+    def _own_sound(self, s, preroll):
         source = self.source(s.from_pad)
         s.wireless = self.deps.is_wireless(source)
         self._show_source(s, source)
-        options = dict(self.audio_options(), preroll=s.from_pad and s.wireless,
+        options = dict(self.audio_options(), preroll=preroll and s.wireless,
                        on_source=lambda name: self._switched(s, name))
         return self.deps.capture(source, s.stop, options,
                                  lambda v: self.emit("level", {"v": 0.0 if s.paused else min(1.0, v)}))
@@ -945,7 +959,7 @@ class Studio:
 
         def work():
             try:
-                box["text"] = self.deps.stream_chat(url, key, self.cfg.get("ai_model") or flows.DEFAULT_MODEL,
+                box["text"] = self.deps.stream_chat(url, key, flows.current_model(url, self.cfg.get("ai_model")),
                                                     prompt, on_delta=delta)
             except BaseException as exc:
                 box["error"] = exc
@@ -1268,6 +1282,7 @@ class Studio:
         if op == "models":
             self._setup_job(op, self._get_models)
         elif op == "cable":
+            self._let_go()
             if self.meeting.running or self.session:
                 raise StudioError("先停下会议和听写，再装虚拟声卡")
             self._setup_job(op, self._get_cable)
@@ -1382,6 +1397,16 @@ class Studio:
             self.meeting.stop()
         self.mic_wish.switched(on, bool(self.mic_users))
 
+    def _mic_spare(self):
+        """On air only to be ready for the next program; nobody listens."""
+        return self.meeting.running and self.meeting.auto and not self.mic_users
+
+    def _let_go(self):
+        """Something else needs the microphone or the sound devices now."""
+        if self._mic_spare() and not self.session:
+            self.meeting.stop()
+            self.meeting.thread.join(3)
+
     def _watch_mic(self):
         while not self.closed.wait(1):
             try:
@@ -1390,7 +1415,7 @@ class Studio:
                 self.closed.wait(9)  # no audio service right now
 
     def _mic_step(self):
-        """Go on air when a program starts to listen, off when it is done."""
+        """Go on air when a program starts to listen, off a while after the last one."""
         wanted = self.cfg.get("auto_mic", True)
         cable = wanted and (self.cfg.get("cable") or self.deps.default_cable())
         users = self.deps.cable_users(cable) if cable else []
@@ -1398,16 +1423,19 @@ class Studio:
         if users != self.mic_users:
             self.mic_users = users
             self.emit("meeting", self.meeting_state())
-        what = self.mic_wish.step(time.monotonic(), bool(users), m.running, m.auto)
+        what = self.mic_wish.step(time.monotonic(), bool(users), m.running, m.auto, mic_watch.KEEP_S if wanted else 0)
+        if what == "over":
+            self.mic_told = False  # the next call starts fresh
+            if m.muted:
+                self.toggle_mute()
+            return
         # A dictation has the microphone, or is reading from the meeting.
         if not what or self.session or self.kit_job:
             return
         if what == "start":
             m.start(auto=True)
-            return
-        if what == "stop":
+        else:
             m.stop()
-        m.muted, self.mic_told = False, False  # the next call starts fresh
 
     def toggle_mute(self):
         self.meeting.muted = not self.meeting.muted
@@ -1652,6 +1680,7 @@ class Studio:
 
     def sound_write(self):
         """Replace every sound in the keyboard with the set on this computer."""
+        self._let_go()
         if self.meeting.running:
             raise StudioError("先结束会议再写声音，键盘收音时不能写")
         self._kb_claim()

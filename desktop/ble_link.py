@@ -154,7 +154,8 @@ class Link:
 
     def read_status(self, timeout=3):
         """Keyboard status (battery etc.) or None. Never disturbs a recording."""
-        if not self.ready or self.session or not self.loop:
+        recording = self.session is not None and not self.session.done.is_set()
+        if not self.ready or recording or not self.loop:
             return None
         call = asyncio.run_coroutine_threadsafe(self._read_status(), self.loop)
         try:

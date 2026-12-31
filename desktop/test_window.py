@@ -1,6 +1,7 @@
 """The window's life with the real web engine and a pretended computer: kept
 ready in the background, shown at once, rebuilt after a crash. Needs PySide6;
 run it by itself: python test_window.py"""
+import json
 import os
 import sys
 import tempfile
@@ -165,6 +166,26 @@ class WindowTests(unittest.TestCase):
         self.assertTrue(wait(lambda: app.hook.escape, 5))
         app.on_escape()
         self.assertTrue(wait(lambda: not app.hook.escape, 5))
+
+    def test_the_bar_says_once_that_the_microphone_is_on(self):
+        app = self.make()
+        said = []
+        app.capsule.done = said.append
+        app.capsule.warn = lambda tag, msg, *a: said.append(msg)
+
+        def news(users, on=True, muted=False):
+            app.on_core("meeting", json.dumps(dict(on=on, on_air=on, auto=on, muted=muted, users=users)))
+        for users in (["chrome"], [], ["chrome"], [], ["wemeetapp"]):
+            news(users)
+        self.assertEqual(said, ["会议麦克风已接通"])
+        news([])
+        news([], muted=True)
+        news(["chrome"], muted=True)            # a call that starts silent is worth a word
+        self.assertEqual(len(said), 2)
+        self.assertIn("静音", said[1])
+        news([], on=False)
+        news(["chrome"])                        # it was off, so it is news again
+        self.assertEqual(said[2:], ["会议麦克风已接通"])
 
     def test_quit_is_gone_from_the_screen_at_once(self):
         app = self.make(show=True)

@@ -8,9 +8,11 @@ import json
 import re
 import time
 import urllib.request
+from urllib.parse import urlsplit
 
 DEFAULT_URL = "https://api.deepseek.com/chat/completions"
-DEFAULT_MODEL = "deepseek-chat"
+DEFAULT_MODEL = "deepseek-flash"
+RETIRED = ("deepseek-chat", "deepseek-reasoner")  # switched off by DeepSeek in July 2026; settings may still name them
 STALL_S = 8          # no text for this long: give up and use the original words
 MAX_TOKENS = 8192
 SPLIT_CHARS = 3000   # longer dictations are rewritten in parts
@@ -125,6 +127,14 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+def deepseek(url):
+    return urlsplit(url).hostname == "api.deepseek.com"
+
+
+def current_model(url, model):
+    return DEFAULT_MODEL if not model or (deepseek(url) and model in RETIRED) else model
+
+
 def stream_chat(url, key, model, prompt, on_delta=None, stall=STALL_S, opener=None, clock=time.monotonic):
     """Stream one chat completion.
 
@@ -132,8 +142,11 @@ def stream_chat(url, key, model, prompt, on_delta=None, stall=STALL_S, opener=No
     TimeoutError is raised only when no text arrives for ``stall`` seconds.
     Keep-alive lines do not count as text.
     """
-    body = json.dumps(dict(model=model, stream=True, temperature=0.3, max_tokens=MAX_TOKENS,
-                           messages=[dict(role="user", content=prompt)])).encode()
+    ask = dict(model=model, stream=True, temperature=0.3, max_tokens=MAX_TOKENS,
+               messages=[dict(role="user", content=prompt)])
+    if deepseek(url):  # it thinks first unless told not to, and sends no text meanwhile
+        ask["thinking"] = dict(type="disabled")
+    body = json.dumps(ask).encode()
     req = urllib.request.Request(url, data=body, headers={
         "Authorization": "Bearer " + key, "Content-Type": "application/json",
         "Accept": "text/event-stream"})

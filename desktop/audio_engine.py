@@ -252,6 +252,10 @@ def _capture_open(name, stop, options, meter, meeting, on_air, gate=None, taps=N
         processor = Enhance(options["ns"], options["agc"], options["echo"], options["delay"])
     except Exception as exc:
         raise wireless.AudioError("降噪或增益初始化失败，请检查音频增强设置") from exc
+    # A dictation that listens in has its own settings, not the meeting's.
+    own = options.get("voice")
+    kinds = ("ns", "agc", "echo", "delay")
+    voice = Enhance(*(own[k] for k in kinds)) if own and any(own[k] != options[k] for k in kinds) else None
     # A key-press pre-roll arrives as one burst, much faster than real time.
     fifo = Queue(1500 if ble else 60)
     incoming = InputBuffer(fifo)
@@ -315,11 +319,12 @@ def _capture_open(name, stop, options, meter, meeting, on_air, gate=None, taps=N
             except Empty: ref = None
             try:
                 out = processor.process(block, ref)
+                spoken = voice.process(block, ref) if voice and taps else out
             except Exception as exc:
                 raise wireless.AudioError("音频增强处理失败，可关闭降噪、增益和回声消除后重试") from exc
             if taps:
                 for q in list(taps):
-                    try: q.put_nowait(out)
+                    try: q.put_nowait(spoken)
                     except Full: pass
             if dest is not None:
                 if not dest.active:

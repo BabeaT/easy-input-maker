@@ -18,7 +18,7 @@ import traceback  # noqa: E402
 from logging.handlers import RotatingFileHandler  # noqa: E402
 from pathlib import Path  # noqa: E402
 
-VERSION = "3.4.0"
+VERSION = "3.4.1"
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from wake import APP_KEY, claim, stop_running  # noqa: E402
@@ -295,7 +295,7 @@ class StudioApp:
         self.freer.timeout.connect(self.free_window)
         self.takeover = True
         self.tray_state = "off"
-        self.mic_shown = False
+        self.mic_shown = self.mic_used = False
         self._build_tray()
         self.hook = RemoteHook(lambda a, d, vk: self.pump.key.emit(a, d, vk), lambda: self.pump.escape.emit(),
                                lambda: self.pump.core.emit("no_keys", "{}"))
@@ -899,7 +899,9 @@ class StudioApp:
             on_air = bool(p.get("auto") and p.get("on_air"))
             if on_air and not self.mic_shown and not self.studio.session:
                 c.done("会议麦克风已接通" + (" · 静音中" if p.get("muted") else ""))
-            self.mic_shown = on_air
+            elif on_air and p.get("users") and not self.mic_used and p.get("muted") and not self.studio.session:
+                c.warn("HOLD UP", "会议麦克风还是静音的 · 按静音键恢复")
+            self.mic_shown, self.mic_used = on_air, bool(p.get("users"))
             if p.get("error"):
                 self.tell(p["error"], "live")
             if self.tray_state in ("off", "ready", "live"):

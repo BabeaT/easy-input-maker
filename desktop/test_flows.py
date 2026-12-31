@@ -67,14 +67,25 @@ class StreamTests(unittest.TestCase):
     def test_stream_chat_collects_and_reports_progress(self):
         opener = FakeOpener(b"".join(sse("大家", "好，", "今天")))
         seen = []
-        out = flows.stream_chat("https://api.deepseek.com/chat/completions", "k", "deepseek-chat",
+        out = flows.stream_chat("https://api.deepseek.com/chat/completions", "k", "deepseek-flash",
                                 "p", on_delta=seen.append, opener=opener)
         self.assertEqual(out, "大家好，今天")
         self.assertEqual(seen[-1], "大家好，今天")
         body = json.loads(opener.request.data)
         self.assertTrue(body["stream"])
-        self.assertEqual(body["model"], "deepseek-chat")
+        self.assertEqual((body["model"], body["thinking"]), ("deepseek-flash", {"type": "disabled"}))
         self.assertEqual(opener.request.get_header("Authorization"), "Bearer k")
+
+    def test_a_model_name_that_was_switched_off_is_replaced(self):
+        for old in ("", None, "deepseek-chat", "deepseek-reasoner"):
+            self.assertEqual(flows.current_model(flows.DEFAULT_URL, old), "deepseek-flash")
+        self.assertEqual(flows.current_model(flows.DEFAULT_URL, "deepseek-v4-pro"), "deepseek-v4-pro")
+        self.assertEqual(flows.current_model("https://ai.test/v1/chat/completions", "deepseek-chat"), "deepseek-chat")
+
+    def test_other_providers_get_no_deepseek_options(self):
+        opener = FakeOpener(b"".join(sse("好")))
+        flows.stream_chat("https://ai.test/v1", "k", "m", "p", opener=opener)
+        self.assertNotIn("thinking", json.loads(opener.request.data))
 
     def test_long_answer_is_not_cut_by_total_time(self):
         now = [0.0]

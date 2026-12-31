@@ -25,10 +25,20 @@ class Decisions(unittest.TestCase):
         self.assertIsNone(d.step(8, False, True, True))      # a short gap
         self.assertIsNone(d.step(9, True, True, True))
         self.assertIsNone(d.step(18, False, True, True))
-        self.assertEqual(d.step(19.5, False, True, True), "stop")
-        self.assertEqual(d.step(20, False, True, True), "stop")  # until it really stopped
-        self.assertEqual(d.step(21, False, False, False), "over")
-        self.assertIsNone(d.step(22, False, False, False))
+        self.assertEqual(d.step(19.5, False, True, True), "over")
+        self.assertIsNone(d.step(20, False, True, True))     # kept ready for the next use
+        self.assertIsNone(d.step(200, True, True, True))     # which finds it still on air
+        self.assertEqual(d.step(211, False, True, True), "over")
+        self.assertIsNone(d.step(199 + mw.KEEP_S, False, True, True))
+        self.assertEqual(d.step(200 + mw.KEEP_S, False, True, True), "stop")
+        self.assertEqual(d.step(201 + mw.KEEP_S, False, True, True), "stop")  # until it really stopped
+        self.assertIsNone(d.step(202 + mw.KEEP_S, False, False, False))
+        self.assertEqual(d.step(203 + mw.KEEP_S, True, False, False), "start")
+
+    def test_stops_soon_when_the_automatic_is_switched_off(self):
+        d = mw.Decide()
+        d.step(0, True, False, True)
+        self.assertEqual([d.step(t, False, True, True, 0) for t in (5, 11, 12)], [None, "over", "stop"])
 
     def test_switched_on_by_hand_is_never_switched_off(self):
         d = mw.Decide()
@@ -72,10 +82,11 @@ class OnAir(unittest.TestCase):
     def meetings(self):
         return [p for k, p in self.rec.events if k == "meeting"]
 
-    def end_call(self, s):
+    def end_call(self, s, ago=mw.KEEP_S + 1):
         self.deps.listening = []
-        s.mic_wish.last_use -= 60
-        s._mic_step()
+        s.mic_wish.last_use -= ago
+        s._mic_step()       # the call is over
+        s._mic_step()       # and nobody came back
 
     def test_a_call_starts_and_ends_the_meeting(self):
         s = self.ready()
@@ -90,6 +101,89 @@ class OnAir(unittest.TestCase):
         self.end_call(s)
         self.assertTrue(wait(lambda: not s.meeting.running))
         self.assertFalse(s.meeting.muted)
+
+    def on_air(self, **kw):
+        """A call that ended a moment ago; the microphone is kept ready."""
+        s = self.ready(**kw)
+        self.deps.listening = ["chrome"]
+        s._mic_step()
+        self.assertTrue(wait(lambda: s.meeting.on_air))
+        return s
+
+    def test_used_again_within_minutes_it_was_never_off(self):
+        s = self.on_air()
+        s.toggle_mute()
+        self.end_call(s, 60)
+        self.assertTrue(s.meeting.on_air)
+        self.assertFalse(s.meeting.muted)       # the next call must not start silent
+        self.deps.listening = ["chrome"]
+        s._mic_step()
+        self.assertTrue(all(p["on_air"] for p in self.meetings()[2:]))
+        self.end_call(s)
+        self.assertTrue(wait(lambda: not s.meeting.running))
+
+    def test_kept_ready_it_gives_way(self):
+        s = self.on_air()
+        s._let_go()
+        self.assertTrue(s.meeting.running)      # somebody listens
+        self.end_call(s, 60)
+        s.start()
+        self.assertTrue(s.engine_ready.wait(5))
+        s.start_session("voice")
+        self.assertEqual(self.deps.cues, ["kick"])  # nobody would hear it
+        s._let_go()
+        self.assertTrue(s.meeting.running)      # the dictation listens
+        s.cancel()
+        self.assertTrue(wait(lambda: s.session is None))
+        s.set_setting("meeting_ns", 2)
+        self.assertFalse(s.meeting.running)
+
+    def test_the_keyboard_going_to_sleep_unused_is_no_error(self):
+        s = self.ready()
+        gone = base.threading.Event()
+
+        def capture(*a, on_air=None, **k):
+            on_air()
+            gone.wait(5)
+            raise base.services.StudioError("键盘蓝牙音频中断")
+            yield
+        self.deps.capture = capture
+        self.deps.listening = ["chrome"]
+        s._mic_step()
+        self.assertTrue(wait(lambda: s.meeting.on_air))
+        self.end_call(s, 60)
+        gone.set()
+        self.assertTrue(wait(lambda: not s.meeting.running))
+        time.sleep(0.05)
+        self.assertEqual([p for p in self.meetings() if p.get("error")], [])
+
+    def test_a_dictation_goes_on_when_the_meeting_ends(self):
+        s = self.ready()
+        s.cfg["default_flow"] = "raw"
+        s.start()
+        self.assertTrue(s.engine_ready.wait(5))
+        s.set_meeting(True)
+        self.assertTrue(wait(lambda: s.meeting.on_air))
+        s.start_session("voice")
+        self.assertTrue(wait(lambda: s.session.seconds > 0.3))
+        s.set_meeting(False)
+        self.assertTrue(wait(lambda: not s.meeting.running))
+        before = s.session.seconds
+        self.assertTrue(wait(lambda: s.session and s.session.seconds > before + 0.5))
+        s.stop_session()
+        self.assertTrue(self.rec.ended.wait(5))
+        self.assertEqual(self.rec.sessions()[-1]["state"], "done")
+
+    def test_the_battery_is_not_asked_while_bluetooth_carries_sound(self):
+        s = self.on_air()
+        asked = []
+        self.deps.battery = lambda path=None: asked.append(path) or 50
+        s._poll_battery()
+        self.assertEqual(asked, [])
+        self.end_call(s)
+        self.assertTrue(wait(lambda: not s.meeting.running))
+        s._poll_battery()
+        self.assertEqual((asked, s.battery["percent"]), ([None], 50))
 
     def test_the_users_own_switch_wins(self):
         s = self.ready()
